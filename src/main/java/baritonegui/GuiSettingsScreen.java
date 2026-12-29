@@ -149,7 +149,7 @@ public class GuiSettingsScreen extends Screen {
             ctx.drawBorder(bx, by, box, box, 0xFFFFFFFF);
             if (checked) ctx.fill(bx + 3, by + 3, bx + box - 3, by + box - 3, 0xFFFFFFFF);
             ctx.drawTextWithShadow(textRenderer, label, bx + box + 6,
-                    y + (h - 8) / 2, 0xFFFFFF);
+                    y + (h - 8) / 2, 0xFFFFFFFF);
         }
     }
 }

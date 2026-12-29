@@ -32,9 +32,9 @@ public class GuiEditScreen extends Screen {
 
     private boolean capturing = false;
     private String conflictMsg = "";
-    private int conflictColor = 0xCCCCCC;
+    private int conflictColor = 0xFFCCCCCC;
     private String testMsg = "";
-    private int testColor = 0xCCCCCC;
+    private int testColor = 0xFFCCCCCC;
 
     public GuiEditScreen(Screen parent, Hotkey target, List<Hotkey> list, boolean isNew) {
         super(Lang.tx(isNew ? "baritonegui.screen.addHotkey" : "baritonegui.screen.editHotkey",
@@ -119,13 +119,13 @@ public class GuiEditScreen extends Screen {
         boolean conflict = computeConflict();
         if (conflict) {
             conflictMsg = Lang.tx("baritonegui.edit.conflict", "冲突：已有相同按键组合的快捷键，请修改。").getString();
-            conflictColor = 0xFF5555;
+            conflictColor = 0xFFFF5555;
         } else if (!draft.isAssigned()) {
             conflictMsg = Lang.tx("baritonegui.edit.notBound", "尚未绑定按键（点击上方按钮进行绑定）。").getString();
-            conflictColor = 0xFFAA55;
+            conflictColor = 0xFFFFAA55;
         } else {
             conflictMsg = Lang.tx("baritonegui.edit.noConflict", "无冲突。").getString();
-            conflictColor = 0x55FF55;
+            conflictColor = 0xFF55FF55;
         }
     }
 
@@ -140,7 +140,7 @@ public class GuiEditScreen extends Screen {
         }
         if (draft.keyCode == GLFW.GLFW_KEY_B && !draft.ctrl && !draft.alt && !draft.shift) {
             conflictMsg = Lang.tx("baritonegui.edit.warnDefaultB", "警告：与“打开界面”默认键 B 冲突，建议更换。").getString();
-            conflictColor = 0xFFAA55;
+            conflictColor = 0xFFFFAA55;
         }
         return false;
     }
@@ -148,24 +148,24 @@ public class GuiEditScreen extends Screen {
     private void testCommand() {
         if (draft.command == null || draft.command.trim().isEmpty()) {
             testMsg = Lang.tx("baritonegui.edit.pleaseInput", "请先输入命令。").getString();
-            testColor = 0xFFAA55;
+            testColor = 0xFFFFAA55;
             return;
         }
         if (!BaritoneBridge.isAvailable()) {
             testMsg = Lang.tx("baritonegui.edit.baritoneMissing", "Baritone 未检测到，无法测试。").getString();
-            testColor = 0xFF5555;
+            testColor = 0xFFFF5555;
             return;
         }
         boolean ok = BaritoneBridge.execute(draft.command);
         testMsg = ok ? Lang.tx1("baritonegui.edit.testOk", "已执行: %s", draft.command).getString()
                 : Lang.tx1("baritonegui.edit.testFail", "执行失败: %s", draft.command).getString();
-        testColor = ok ? 0x55FF55 : 0xFF5555;
+        testColor = ok ? 0xFF55FF55 : 0xFFFF5555;
     }
 
     private void save() {
         if (computeConflict()) {
             testMsg = Lang.tx("baritonegui.edit.saveConflict", "存在冲突，无法保存。").getString();
-            testColor = 0xFF5555;
+            testColor = 0xFFFF5555;
             return;
         }
         target.label = draft.label;
@@ -220,12 +220,12 @@ public class GuiEditScreen extends Screen {
         recheck();
 
         int cx = this.width / 2;
-        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, cx, 12, 0xFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.labelLabel", "标签 (名称):"), cx - 200, 38, 0xCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.modLabel", "修饰键 (点击切换):"), cx - 200, 78, 0xCCCCCC);
+        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, cx, 12, 0xFFFFFFFF);
+        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.labelLabel", "标签 (名称):"), cx - 200, 38, 0xFFCCCCCC);
+        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.modLabel", "修饰键 (点击切换):"), cx - 200, 78, 0xFFCCCCCC);
         ctx.drawTextWithShadow(this.textRenderer,
                 Lang.tx("baritonegui.edit.cmdHint", "Baritone 命令 (不含前缀点, 例如: goto 100 64 100  或  mine diamond_ore):"),
-                cx - 200, 138, 0xCCCCCC);
+                cx - 200, 138, 0xFFCCCCCC);
 
         String line = testMsg != null && !testMsg.isEmpty() ? testMsg : conflictMsg;
         int color = testMsg != null && !testMsg.isEmpty() ? testColor : conflictColor;

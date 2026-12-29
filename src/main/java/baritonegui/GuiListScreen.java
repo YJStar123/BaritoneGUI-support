@@ -73,18 +73,18 @@ public class GuiListScreen extends Screen {
         if (scroll < 0) scroll = 0;
         if (scroll > maxScroll) scroll = maxScroll;
 
-        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 8, 0xFFFFFF);
+        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 8, 0xFFFFFFFF);
         boolean ba = BaritoneBridge.isAvailable();
         String status = ba ? Lang.tx("baritonegui.status.detected", "已检测到").getString()
                 : Lang.tx("baritonegui.status.notDetected", "未检测到(需安装Baritone)").getString();
         ctx.drawCenteredTextWithShadow(this.textRenderer,
                 Lang.tx1("baritonegui.list.info", "打开界面默认键: B   |   Baritone状态: %s", status),
-                this.width / 2, 26, ba ? 0x55FF55 : 0xFFAA55);
+                this.width / 2, 26, ba ? 0xFF55FF55 : 0xFFFFAA55);
 
         if (this.hotkeys.isEmpty()) {
             ctx.drawCenteredTextWithShadow(this.textRenderer,
                     Lang.tx("baritonegui.list.empty", "暂无快捷键，点击左下方 “+ 添加快捷键”"),
-                    this.width / 2, listTop + 20, 0xAAAAAA);
+                    this.width / 2, listTop + 20, 0xFFAAAAAA);
             return;
         }
 
@@ -99,26 +99,26 @@ public class GuiListScreen extends Screen {
             ctx.fill(left, y, right, y + rowH - 2, bg);
 
             String label = (h.label == null || h.label.isEmpty()) ? Lang.tx("baritonegui.list.unnamed", "(未命名)").getString() : h.label;
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(label), left + 6, y + 4, 0xFFFFFF);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(h.keyComboText()), left + 6, y + 14, 0x66CCFF);
+            ctx.drawTextWithShadow(this.textRenderer, Text.literal(label), left + 6, y + 4, 0xFFFFFFFF);
+            ctx.drawTextWithShadow(this.textRenderer, Text.literal(h.keyComboText()), left + 6, y + 14, 0xFF66CCFF);
 
             String cmd = (h.command == null) ? "" : h.command;
             if (this.textRenderer.getWidth(cmd) > cmdMaxW) {
                 cmd = this.textRenderer.trimToWidth(cmd, Math.max(10, cmdMaxW - 10)) + "…";
             }
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(cmd), cmdLeft, y + 4, 0xCCCCCC);
+            ctx.drawTextWithShadow(this.textRenderer, Text.literal(cmd), cmdLeft, y + 4, 0xFFCCCCCC);
             ctx.drawTextWithShadow(this.textRenderer,
                     Lang.tx(h.enabled ? "baritonegui.state.enabled" : "baritonegui.state.disabled",
                             h.enabled ? "启用" : "禁用"),
                     cmdLeft, y + 14,
-                    h.enabled ? 0x55FF55 : 0xFF5555);
+                    h.enabled ? 0xFF55FF55 : 0xFFFF5555);
 
             int delW = 54;
             int delX = right - delW;
             regions.add(new Region(left, y, right - left - delW, rowH - 2, h, false));
             ctx.fill(delX, y, delX + delW, y + rowH - 2, 0x66333333);
             ctx.drawCenteredTextWithShadow(this.textRenderer, Lang.tx("baritonegui.button.delete", "删除"),
-                    delX + delW / 2, y + 7, 0xFF7777);
+                    delX + delW / 2, y + 7, 0xFFFF7777);
             regions.add(new Region(delX, y, delW, rowH - 2, h, true));
         }
     }

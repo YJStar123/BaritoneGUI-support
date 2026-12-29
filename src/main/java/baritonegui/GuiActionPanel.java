@@ -113,20 +113,20 @@ public class GuiActionPanel extends Screen {
         this.addDrawable(new Drawable() {
             @Override
             public void render(DrawContext ctx, int mx, int my, float d) {
-                ctx.drawCenteredTextWithShadow(textRenderer, title, width / 2, 8, 0xFFFFFF);
+                ctx.drawCenteredTextWithShadow(textRenderer, title, width / 2, 8, 0xFFFFFFFF);
                 ctx.drawCenteredTextWithShadow(textRenderer,
                         Lang.tx("baritonegui.credit", "by B站云烬Star"),
-                        width / 2, 22, 0xAAAAAA);
+                        width / 2, 22, 0xFFAAAAAA);
                 ctx.enableScissor(frX, top, frX + frW + 18, bottom);
                 for (Row r : rows) {
                     int ry = r.baseY - scrollY;
                     if (ry + r.h < top || ry > bottom) continue;
                     boolean fav = Favorites.isFav(r.action.id);
                     ctx.fill(frX, ry, frX + frW, ry + r.h - 2, fav ? 0x55443322 : 0x55222222);
-                    ctx.drawTextWithShadow(textRenderer, Lang.tx(r.action.key, r.action.display), frX + 6, ry + 5, 0xFFFFFF);
+                    ctx.drawTextWithShadow(textRenderer, Lang.tx(r.action.key, r.action.display), frX + 6, ry + 5, 0xFFFFFFFF);
                     for (int p = 0; p < r.fields.length; p++) {
                         int fx = frX + 6 + p * (r.fieldW + 8);
-                        ctx.drawTextWithShadow(textRenderer, Lang.tx("baritonegui.param." + r.action.params[p].label, r.action.params[p].label), fx, ry + 14, 0x88CCFF);
+                        ctx.drawTextWithShadow(textRenderer, Lang.tx("baritonegui.param." + r.action.params[p].label, r.action.params[p].label), fx, ry + 14, 0xFF88CCFF);
                     }
                 }
                 ctx.disableScissor();
@@ -433,7 +433,7 @@ public class GuiActionPanel extends Screen {
                     if (top.toLowerCase(Locale.ROOT).startsWith(txt.toLowerCase(Locale.ROOT))) {
                         String ghost = top.substring(txt.length());
                         int gx = sugField.getX() + 4 + textRenderer.getWidth(txt);
-                        ctx.drawTextWithShadow(textRenderer, Text.literal(ghost), gx, sugField.getY() + 6, 0x808080);
+                        ctx.drawTextWithShadow(textRenderer, Text.literal(ghost), gx, sugField.getY() + 6, 0xFF808080);
                     }
                 }
             }
@@ -473,7 +473,7 @@ public class GuiActionPanel extends Screen {
         for (int i = 0; i < n; i++) {
             int iy = y + 2 + i * itemH;
             if (i == sugSel) ctx.fill(x, iy, x + w, iy + itemH, 0xFF3B6EA5);
-            ctx.drawTextWithShadow(textRenderer, Text.literal(sugCands.get(i)), x + 4, iy + 3, 0xFFFFFF);
+            ctx.drawTextWithShadow(textRenderer, Text.literal(sugCands.get(i)), x + 4, iy + 3, 0xFFFFFFFF);
             sugRects.add(new int[]{x, iy, w, itemH});
         }
     }
