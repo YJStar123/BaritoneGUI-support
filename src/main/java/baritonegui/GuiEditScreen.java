@@ -1,40 +1,55 @@
 package baritonegui;
 
+import baritonegui.flight.Theme;
+import baritonegui.ui.Canvas;
+import baritonegui.ui.Ui;
+import baritonegui.ui.UiAnim;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
-import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-/** Add / edit a single hotkey. Uses toggle buttons instead of CheckboxWidget
- *  because the CheckboxWidget constructor argument order is not stable across
- *  Minecraft versions. */
+/** Add / edit a single hotkey with a modern form layout. */
 public class GuiEditScreen extends Screen {
 
     private final Screen parent;
     private final Hotkey target;
     private final List<Hotkey> list;
     private final boolean isNew;
-
-    /** Working copy so "cancel" discards changes. */
-    private final Hotkey draft;
+    private final Hotkey draft = new Hotkey();
 
     private TextFieldWidget labelField;
     private TextFieldWidget commandField;
-    private ButtonWidget ctrlBtn;
-    private ButtonWidget altBtn;
-    private ButtonWidget shiftBtn;
-    private ButtonWidget enabledBtn;
-    private ButtonWidget keyButton;
+    private boolean capturing;
+    private long capturingAt;
+    private String statusMsg = "";
+    private int statusColor = Theme.MUTED;
+    private long openedAt = System.nanoTime();
+    private long closingAt;
+    private boolean closing;
+    private long lastFrame;
+    private int mouseX, mouseY;
+    private int panelX, panelY, panelW, panelH;
+    private final List<Hot> hots = new ArrayList<>();
+    private final Map<String, UiAnim> anims = new HashMap<>();
 
-    private boolean capturing = false;
-    private String conflictMsg = "";
-    private int conflictColor = 0xFFCCCCCC;
-    private String testMsg = "";
-    private int testColor = 0xFFCCCCCC;
+    private static final class Hot {
+        final int x, y, w, h;
+        final Runnable action;
+
+        Hot(int x, int y, int w, int h, Runnable action) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.action = action;
+        }
+    }
 
     public GuiEditScreen(Screen parent, Hotkey target, List<Hotkey> list, boolean isNew) {
         super(Lang.tx(isNew ? "baritonegui.screen.addHotkey" : "baritonegui.screen.editHotkey",
@@ -43,90 +58,178 @@ public class GuiEditScreen extends Screen {
         this.target = target;
         this.list = list;
         this.isNew = isNew;
-        this.draft = new Hotkey();
-        this.draft.id = target.id;
-        this.draft.label = target.label;
-        this.draft.keyCode = target.keyCode;
-        this.draft.ctrl = target.ctrl;
-        this.draft.alt = target.alt;
-        this.draft.shift = target.shift;
-        this.draft.command = target.command;
-        this.draft.enabled = target.enabled;
+        draft.id = target.id;
+        draft.label = target.label;
+        draft.keyCode = target.keyCode;
+        draft.ctrl = target.ctrl;
+        draft.alt = target.alt;
+        draft.shift = target.shift;
+        draft.command = target.command;
+        draft.enabled = target.enabled;
+    }
+
+    private static String tr(String key, String fallback) {
+        return Lang.tx(key, fallback).getString();
+    }
+
+    private static String tr1(String key, String fallback, Object a) {
+        return Lang.tx1(key, fallback, a).getString();
+    }
+
+    private UiAnim anim(String key) {
+        return anims.computeIfAbsent(key, k -> new UiAnim());
     }
 
     @Override
     protected void init() {
-        int cx = this.width / 2;
+        panelW = Math.min(Math.max(360, this.width - 24), 580);
+        panelH = Math.min(Math.max(260, this.height - 24), 372);
+        panelX = (this.width - panelW) / 2;
+        panelY = (this.height - panelH) / 2;
+        openedAt = System.nanoTime();
+        int fieldX = panelX + 24;
+        int fieldW = panelW - 48;
+        labelField = new TextFieldWidget(this.textRenderer, fieldX + 8, panelY + 82, fieldW - 16, 10, Text.literal("label"));
+        labelField.setDrawsBackground(false);
+        labelField.setEditableColor(Theme.TEXT);
 
-        this.labelField = new TextFieldWidget(this.textRenderer, cx - 200, 50, 400, 20, Lang.tx("baritonegui.edit.labelField", "标签"));
-        this.labelField.setText(draft.label == null ? "" : draft.label);
-        this.labelField.setMaxLength(64);
-        this.addDrawableChild(this.labelField);
+        labelField.setMaxLength(64);
+        labelField.setText(draft.label == null ? "" : draft.label);
+        this.addDrawableChild(labelField);
+        commandField = new TextFieldWidget(this.textRenderer, fieldX + 8, panelY + 140, fieldW - 16, 10, Text.literal("command"));
+        commandField.setDrawsBackground(false);
+        commandField.setEditableColor(Theme.TEXT);
 
-        this.commandField = new TextFieldWidget(this.textRenderer, cx - 200, 152, 400, 20, Lang.tx("baritonegui.edit.commandField", "命令"));
-        this.commandField.setText(draft.command == null ? "" : draft.command);
-        this.commandField.setMaxLength(512);
-        this.addDrawableChild(this.commandField);
-
-        int by = 90;
-        this.ctrlBtn = ButtonWidget.builder(Lang.tx1("baritonegui.edit.ctrl", "Ctrl: %s", draft.ctrl ? "✔" : "✘"), b -> draft.ctrl = !draft.ctrl)
-                .dimensions(cx - 200, by, 70, 20).build();
-        this.addDrawableChild(this.ctrlBtn);
-        this.altBtn = ButtonWidget.builder(Lang.tx1("baritonegui.edit.alt", "Alt: %s", draft.alt ? "✔" : "✘"), b -> draft.alt = !draft.alt)
-                .dimensions(cx - 120, by, 70, 20).build();
-        this.addDrawableChild(this.altBtn);
-        this.shiftBtn = ButtonWidget.builder(Lang.tx1("baritonegui.edit.shift", "Shift: %s", draft.shift ? "✔" : "✘"), b -> draft.shift = !draft.shift)
-                .dimensions(cx - 40, by, 70, 20).build();
-        this.addDrawableChild(this.shiftBtn);
-        this.enabledBtn = ButtonWidget.builder(Lang.tx1("baritonegui.edit.enabled", "启用: %s", draft.enabled ? "✔" : "✘"), b -> draft.enabled = !draft.enabled)
-                .dimensions(cx + 40, by, 90, 20).build();
-        this.addDrawableChild(this.enabledBtn);
-
-        keyButton = ButtonWidget.builder(keyButtonText(), b -> startCapture())
-                .dimensions(cx - 200, by + 30, 220, 20).build();
-        this.addDrawableChild(keyButton);
-
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.clearKey", "清除按键"), b -> {
-            draft.keyCode = -1;
-            updateKeyButton();
-        }).dimensions(cx + 30, by + 30, 110, 20).build());
-
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.test", "测试执行"), b -> testCommand())
-                .dimensions(cx - 200, 200, 130, 20).build());
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.save", "保存"), b -> save())
-                .dimensions(cx - 60, 200, 120, 20).build());
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.cancel", "取消"), b -> cancel())
-                .dimensions(cx + 80, 200, 120, 20).build());
+        commandField.setMaxLength(512);
+        commandField.setText(draft.command == null ? "" : draft.command);
+        this.addDrawableChild(commandField);
     }
 
-    private Text keyButtonText() {
-        if (capturing) return Lang.tx("baritonegui.edit.capturing", "按下按键… (Esc 取消)");
-        return Text.literal(Lang.tx("baritonegui.edit.key", "按键: ").getString() + draft.keyComboText());
+    private void button(Canvas c, String id, int x, int y, int w, int h, String label, Ui.Style style, boolean enabled, Runnable action) {
+        UiAnim a = anim(id);
+        boolean hov = enabled && Ui.inside(mouseX, mouseY, x, y, w, h);
+        double hv = a.update(hov, 16);
+        Ui.button(c, x, y, w, h, label, style, hv, a.pressPulse(), enabled);
+        if (enabled) hots.add(new Hot(x, y, w, h, () -> {
+            a.press();
+            action.run();
+        }));
     }
 
-    private void updateKeyButton() {
-        if (keyButton != null) keyButton.setMessage(keyButtonText());
+    private void drawField(Canvas c, String id, int x, int y, int w, int h, String label, TextFieldWidget box) {
+        c.text(label, x, y - 13, Theme.MUTED);
+        boolean focused = this.getFocused() == box;
+        boolean hov = Ui.inside(mouseX, mouseY, x, y, w, h);
+        if (focused) {
+            Ui.rounded(c, x, y, w, h, 8, Theme.withAlpha(Theme.ACCENT, 0.55));
+            Ui.rounded(c, x + 1, y + 1, w - 2, h - 2, 7, Theme.INPUT_FOCUS);
+        } else {
+            Ui.rounded(c, x, y, w, h, 8, hov ? Theme.blend(Theme.INPUT, Theme.INPUT_FOCUS, 0.55) : Theme.INPUT);
+        }
+        box.setX(x + 8);
+        box.setY(y + (h - 8) / 2);
+        box.setWidth(w - 16);
+    }
+
+    public void renderBackground(DrawContext g, int mx, int my, float partial) {
+    }
+
+    @Override
+    public void render(DrawContext g, int mx, int my, float partial) {
+        long now = System.nanoTime();
+        if (closing && now - closingAt >= 170_000_000L) {
+            this.client.setScreen(parent);
+            return;
+        }
+        mouseX = mx;
+        mouseY = my;
+        if (labelField != null) draft.label = labelField.getText();
+        if (commandField != null) draft.command = commandField.getText();
+        double dt = lastFrame == 0 ? 0.016 : Math.min(0.06, (now - lastFrame) / 1e9);
+        lastFrame = now;
+        double open = closing ? 1 - Theme.easeInCubic((now - closingAt) / 170_000_000.0)
+                : Theme.easeOutQuint((now - openedAt) / 230_000_000.0);
+        Canvas c = new UiCanvas(this.client, g);
+        c.fill(0, 0, c.width(), c.height(), Theme.withAlpha(0xFF07090E, 0.58 * open));
+        c.push();
+        c.translate(0, (float) ((1 - open) * 12));
+        Ui.panel(c, panelX, panelY, panelW, panelH, 16);
+        hots.clear();
+
+        c.text(this.title.getString(), panelX + 24, panelY + 18, Theme.TEXT);
+        String subtitle = isNew ? tr("baritonegui.edit.subtitleNew", "绑定一个按键来执行 Baritone 命令") : tr("baritonegui.edit.subtitleEdit", "修改标签、按键组合或命令");
+        c.text(subtitle, panelX + 24, panelY + 32, Theme.MUTED);
+
+        int fx = panelX + 24;
+        int fw = panelW - 48;
+        drawField(c, "label", fx, panelY + 68, fw, 24, tr("baritonegui.edit.labelLabel", "标签 (名称):"), labelField);
+        drawField(c, "cmd", fx, panelY + 126, fw, 24, tr("baritonegui.edit.cmdHint", "Baritone 命令 (不含前缀点, 例如: goto 100 64 100  或  mine diamond_ore):"), commandField);
+
+        int modY = panelY + 166;
+        int bw = 74;
+        c.text(tr("baritonegui.edit.modLabel", "修饰键 (点击切换):"), fx, modY - 13, Theme.MUTED);
+        button(c, "ctrl", fx, modY, bw, 22, "Ctrl", draft.ctrl ? Ui.Style.PRIMARY : Ui.Style.SECONDARY, true, () -> draft.ctrl = !draft.ctrl);
+        button(c, "alt", fx + bw + 6, modY, bw, 22, "Alt", draft.alt ? Ui.Style.PRIMARY : Ui.Style.SECONDARY, true, () -> draft.alt = !draft.alt);
+        button(c, "shift", fx + (bw + 6) * 2, modY, bw, 22, "Shift", draft.shift ? Ui.Style.PRIMARY : Ui.Style.SECONDARY, true, () -> draft.shift = !draft.shift);
+        button(c, "enabled", fx + (bw + 6) * 3, modY, fw - (bw + 6) * 3, 22,
+                draft.enabled ? tr("baritonegui.state.enabled", "启用") : tr("baritonegui.state.disabled", "禁用"),
+                draft.enabled ? Ui.Style.SOFT : Ui.Style.DANGER, true, () -> draft.enabled = !draft.enabled);
+
+        int ky = panelY + 216;
+        String keyText = capturing ? tr("baritonegui.edit.capturing", "按下按键… (Esc 取消)")
+                : tr("baritonegui.edit.key", "按键: ") + draft.keyComboText();
+        double pulse = capturing ? 0.5 + 0.5 * Math.sin(now / 1.5e8) : 0;
+        UiAnim ka = anim("key");
+        boolean kh = Ui.inside(mx, my, fx, ky, fw - 112, 28);
+        double khv = ka.update(kh || capturing, 16);
+        Ui.button(c, fx, ky, fw - 112, 28, keyText, capturing ? Ui.Style.SOFT : Ui.Style.SECONDARY, khv, ka.pressPulse(), true);
+        if (capturing) Ui.rounded(c, fx, ky, fw - 112, 28, 10, Theme.withAlpha(Theme.ACCENT, 0.28 + 0.22 * pulse));
+        hot(fx, ky, fw - 112, 28, () -> {
+            ka.press();
+            startCapture();
+        });
+        button(c, "clear", fx + fw - 106, ky, 106, 28, tr("baritonegui.button.clearKey", "清除按键"), Ui.Style.SECONDARY, true, () -> draft.keyCode = -1);
+
+        int by = panelY + panelH - 62;
+        boolean conflict = computeConflict();
+        String line;
+        int color;
+        if (conflict) {
+            line = tr("baritonegui.edit.conflict", "冲突：已有相同按键组合的快捷键，请修改。");
+            color = Theme.DANGER;
+        } else if (!draft.isAssigned()) {
+            line = tr("baritonegui.edit.notBound", "尚未绑定按键（点击上方按钮进行绑定）。");
+            color = Theme.WARNING;
+        } else {
+            line = tr("baritonegui.edit.noConflict", "无冲突。");
+            color = Theme.SUCCESS;
+        }
+        if (!statusMsg.isEmpty()) {
+            line = statusMsg;
+            color = statusColor;
+        }
+        c.text(Ui.ellipsize(c, line, fw), fx, by - 18, color);
+
+        int bw2 = 108;
+        button(c, "test", fx, by, bw2, 28, tr("baritonegui.button.test", "测试执行"), Ui.Style.SECONDARY, true, this::testCommand);
+        button(c, "save", fx + (fw - bw2) / 2, by, bw2, 28, tr("baritonegui.button.save", "保存"), Ui.Style.PRIMARY, true, this::save);
+        button(c, "cancel", fx + fw - bw2, by, bw2, 28, tr("baritonegui.button.cancel", "取消"), Ui.Style.GHOST, true, this::beginClose);
+
+        c.pop();
+        labelField.render(g, mx, my, partial);
+        commandField.render(g, mx, my, partial);
+    }
+
+    private void hot(int x, int y, int w, int h, Runnable action) {
+        hots.add(new Hot(x, y, w, h, action));
     }
 
     private void startCapture() {
         capturing = true;
         if (labelField != null) labelField.setFocused(false);
         if (commandField != null) commandField.setFocused(false);
-        updateKeyButton();
-    }
-
-    private void recheck() {
-        boolean conflict = computeConflict();
-        if (conflict) {
-            conflictMsg = Lang.tx("baritonegui.edit.conflict", "冲突：已有相同按键组合的快捷键，请修改。").getString();
-            conflictColor = 0xFFFF5555;
-        } else if (!draft.isAssigned()) {
-            conflictMsg = Lang.tx("baritonegui.edit.notBound", "尚未绑定按键（点击上方按钮进行绑定）。").getString();
-            conflictColor = 0xFFFFAA55;
-        } else {
-            conflictMsg = Lang.tx("baritonegui.edit.noConflict", "无冲突。").getString();
-            conflictColor = 0xFF55FF55;
-        }
+        this.setFocused(null);
+        statusMsg = "";
     }
 
     private boolean computeConflict() {
@@ -138,34 +241,29 @@ public class GuiEditScreen extends Screen {
             String c = h.keyCode + "|" + h.ctrl + "|" + h.alt + "|" + h.shift;
             if (c.equals(combo)) return true;
         }
-        if (draft.keyCode == GLFW.GLFW_KEY_B && !draft.ctrl && !draft.alt && !draft.shift) {
-            conflictMsg = Lang.tx("baritonegui.edit.warnDefaultB", "警告：与“打开界面”默认键 B 冲突，建议更换。").getString();
-            conflictColor = 0xFFFFAA55;
-        }
         return false;
     }
 
     private void testCommand() {
         if (draft.command == null || draft.command.trim().isEmpty()) {
-            testMsg = Lang.tx("baritonegui.edit.pleaseInput", "请先输入命令。").getString();
-            testColor = 0xFFFFAA55;
+            statusMsg = tr("baritonegui.edit.pleaseInput", "请先输入命令。");
+            statusColor = Theme.WARNING;
             return;
         }
         if (!BaritoneBridge.isAvailable()) {
-            testMsg = Lang.tx("baritonegui.edit.baritoneMissing", "Baritone 未检测到，无法测试。").getString();
-            testColor = 0xFFFF5555;
+            statusMsg = tr("baritonegui.edit.baritoneMissing", "Baritone 未检测到，无法测试。");
+            statusColor = Theme.DANGER;
             return;
         }
         boolean ok = BaritoneBridge.execute(draft.command);
-        testMsg = ok ? Lang.tx1("baritonegui.edit.testOk", "已执行: %s", draft.command).getString()
-                : Lang.tx1("baritonegui.edit.testFail", "执行失败: %s", draft.command).getString();
-        testColor = ok ? 0xFF55FF55 : 0xFFFF5555;
+        statusMsg = ok ? tr1("baritonegui.edit.testOk", "已执行: %s", draft.command) : tr1("baritonegui.edit.testFail", "执行失败: %s", draft.command);
+        statusColor = ok ? Theme.SUCCESS : Theme.DANGER;
     }
 
     private void save() {
         if (computeConflict()) {
-            testMsg = Lang.tx("baritonegui.edit.saveConflict", "存在冲突，无法保存。").getString();
-            testColor = 0xFFFF5555;
+            statusMsg = tr("baritonegui.edit.saveConflict", "存在冲突，无法保存。");
+            statusColor = Theme.DANGER;
             return;
         }
         target.label = draft.label;
@@ -178,57 +276,50 @@ public class GuiEditScreen extends Screen {
         if (isNew) list.add(target);
         HotkeyConfig.save(list);
         HotkeyManager.setHotkeys(list);
-        this.client.setScreen(this.parent);
+        beginClose();
     }
 
-    private void cancel() {
-        this.client.setScreen(this.parent);
+    public boolean mouseClicked(double mx, double my, int button) {
+        if (closing) return true;
+        if (button == Keys.MOUSE_BUTTON_LEFT) {
+            for (int i = hots.size() - 1; i >= 0; i--) {
+                Hot hot = hots.get(i);
+                if (Ui.inside(mx, my, hot.x, hot.y, hot.w, hot.h)) {
+                    hot.action.run();
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(mx, my, button);
     }
 
-    @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+
         if (capturing) {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            if (keyCode == Keys.KEY_ESCAPE) {
                 capturing = false;
-                updateKeyButton();
                 return true;
             }
             draft.keyCode = keyCode;
             capturing = false;
-            updateKeyButton();
+            statusMsg = "";
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-            cancel();
+        if (keyCode == Keys.KEY_ESCAPE) {
+            beginClose();
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
+    private void beginClose() {
+        if (closing) return;
+        closing = true;
+        closingAt = System.nanoTime();
+    }
+
     @Override
-    public void render(DrawContext ctx, int mx, int my, float d) {
-        super.render(ctx, mx, my, d);
-
-        // Sync text fields; toggle buttons already maintain draft flags on press.
-        if (labelField != null) draft.label = labelField.getText();
-        if (commandField != null) draft.command = commandField.getText();
-        if (ctrlBtn != null) ctrlBtn.setMessage(Lang.tx1("baritonegui.edit.ctrl", "Ctrl: %s", draft.ctrl ? "✔" : "✘"));
-        if (altBtn != null) altBtn.setMessage(Lang.tx1("baritonegui.edit.alt", "Alt: %s", draft.alt ? "✔" : "✘"));
-        if (shiftBtn != null) shiftBtn.setMessage(Lang.tx1("baritonegui.edit.shift", "Shift: %s", draft.shift ? "✔" : "✘"));
-        if (enabledBtn != null) enabledBtn.setMessage(Lang.tx1("baritonegui.edit.enabled", "启用: %s",
-                draft.enabled ? Lang.tx("baritonegui.yes", "是").getString() : Lang.tx("baritonegui.no", "否").getString()));
-        recheck();
-
-        int cx = this.width / 2;
-        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, cx, 12, 0xFFFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.labelLabel", "标签 (名称):"), cx - 200, 38, 0xFFCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer, Lang.tx("baritonegui.edit.modLabel", "修饰键 (点击切换):"), cx - 200, 78, 0xFFCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer,
-                Lang.tx("baritonegui.edit.cmdHint", "Baritone 命令 (不含前缀点, 例如: goto 100 64 100  或  mine diamond_ore):"),
-                cx - 200, 138, 0xFFCCCCCC);
-
-        String line = testMsg != null && !testMsg.isEmpty() ? testMsg : conflictMsg;
-        int color = testMsg != null && !testMsg.isEmpty() ? testColor : conflictColor;
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal(line), cx - 200, 230, color);
+    public void close() {
+        beginClose();
     }
 }

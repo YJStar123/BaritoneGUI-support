@@ -1,72 +1,76 @@
+// ---------------------------------------------------------------------------
+// Legacy Yarn build for Minecraft 1.20.x - 1.21.11.
+// Minecraft 26.x has no Yarn mappings and ships unobfuscated; it is built by the
+// `modern` subproject (`./gradlew -p modern build -Ptarget=26.3`).
+//
+// Build properties (set by gen_build.ps1, or via -P / ORG_GRADLE_PROJECT_* env):
+//   target      Minecraft version to build against, e.g. 1.21.1 / 1.21.11
+//   srcTree     'src' (old input API, 1.20.x-1.21.8) or 'src-v2' (new input
+//               event API, 1.21.9-1.21.11). Auto-derived if omitted.
+//   mirrorRoot  Optional ASCII temp dir holding the mirrored sources.
+//   version     Optional override for the mod version; defaults to mod_version
+//               from gradle.properties (single source of truth shared with CI
+//               and the release workflow).
+// ---------------------------------------------------------------------------
 plugins {
-    id 'fabric-loom' version '1.12.7'
+    id 'fabric-loom' version '1.20.2'
     id 'maven-publish'
 }
 
-// ---------------------------------------------------------------------------
-// Build properties (set by gen_build.ps1, or via -P / ORG_GRADLE_PROJECT_* env):
-//   target    Minecraft version to build against, e.g. 1.21.1 / 1.21.11
-//   srcTree   'src' (old input API, 1.20.x–1.21.8) or
-//             'src-v2' (new input-event API, 1.21.9+). Auto-derived if omitted.
-//   mirrorRoot  Optional ASCII temp dir holding the mirrored sources. When set,
-//             Gradle reads sources/resources from there instead of the project
-//             tree (avoids issues with non-ASCII project paths).
-// Prefer the ORG_GRADLE_PROJECT_* env vars when the value contains dots
-// (e.g. "1.21.1"), since -Pkey=value is parsed inconsistently on Windows.
-// ---------------------------------------------------------------------------
-def target = project.findProperty('target') ?: '1.21.1'
+def target = (project.findProperty('target') ?: '1.21.1').toString()
 
-def autoV2 = false
 if (target.startsWith('26.')) {
-    autoV2 = true
-} else if (target ==~ /^1\.21\.(\d+)$/) {
-    autoV2 = (target.replaceFirst(/^1\.21\./, '') as int) >= 9
+    throw new GradleException("Minecraft ${target} uses the modern build: run './gradlew -p modern build -Ptarget=${target}'")
 }
-def srcTree = project.findProperty('srcTree') ?: (autoV2 ? 'src-v2' : 'src')
+
+def autoTree
+if (target ==~ /^1\.21\.(\d+)$/) {
+    autoTree = (target.replaceFirst(/^1\.21\./, '') as int) >= 9 ? 'src-v2' : 'src'
+} else {
+    autoTree = 'src'
+}
+def srcTree = project.findProperty('srcTree') ?: autoTree
 
 def mirrorRoot = project.findProperty('mirrorRoot')
 def javaRoot = mirrorRoot ? "${mirrorRoot}/main/java" : "${srcTree}/main/java"
 def resRoot  = mirrorRoot ? "${mirrorRoot}/main/resources" : 'src/main/resources'
+def commonJavaRoot = mirrorRoot ? "${mirrorRoot}/common/java" : 'src-common/main/java'
+
+def modVersion = (project.findProperty('mod_version') ?: '1.0.0').toString()
 
 // Per-target toolchain / dependency versions.
 def versionMap = [
-    '1.20.1' : [mc: '1.20.1' , yarn: '1.20.1+build.10' , baritone: 'baritone-1.20-1.20.1.jar'       , fabricApi: '0.92.2+1.20.1'],
-    '1.20.2' : [mc: '1.20.2' , yarn: '1.20.2+build.4'  , baritone: 'baritone-1.20.2.jar'            , fabricApi: '0.91.6+1.20.2'],
-    '1.20.4' : [mc: '1.20.4' , yarn: '1.20.4+build.3'  , baritone: 'baritone-1.20.3-1.20.4.jar'     , fabricApi: '0.97.2+1.20.4'],
-    '1.20.6' : [mc: '1.20.6' , yarn: '1.20.6+build.3'  , baritone: 'baritone-1.20.5-1.20.6.jar'     , fabricApi: '0.100.8+1.20.6'],
-    '1.21.1' : [mc: '1.21.1' , yarn: '1.21.1+build.2'  , baritone: 'baritone-1.21-1.21.1.jar'       , fabricApi: '0.102.0+1.21.1'],
-    '1.21.3' : [mc: '1.21.3' , yarn: '1.21.3+build.2'  , baritone: 'baritone-1.21.2-1.21.3.jar'     , fabricApi: '0.106.1+1.21.3'],
-    '1.21.4' : [mc: '1.21.4' , yarn: '1.21.4+build.2'  , baritone: 'baritone-1.21.4.jar'            , fabricApi: '0.107.0+1.21.4'],
-    '1.21.5' : [mc: '1.21.5' , yarn: '1.21.5+build.1'  , baritone: 'baritone-1.21.5.jar'            , fabricApi: '0.128.1+1.21.5'],
-    '1.21.8' : [mc: '1.21.8' , yarn: '1.21.8+build.1'  , baritone: 'baritone-1.21.6-1.21.7-1.21.8.jar', fabricApi: '0.129.0+1.21.8'],
-    '1.21.10': [mc: '1.21.10', yarn: '1.21.10+build.1' , baritone: 'baritone-1.21.9-1.21.10.jar'    , fabricApi: '0.134.1+1.21.10'],
-    '1.21.11': [mc: '1.21.11', yarn: '1.21.11+build.1' , baritone: 'baritone-1.21.11.jar'           , fabricApi: '0.135.1+1.21.11'],
-    '26.1'    : [mc: '26.1'   , yarn: '26.1+build.1'    , baritone: 'baritone-26.1.jar'             , fabricApi: '0.127.0+1.26.1'],
-    '26.2'    : [mc: '26.2'   , yarn: '26.2+build.1'    , baritone: 'baritone-26.2.jar'             , fabricApi: '0.128.0+1.26.2'],
+    '1.20.1' : [mc: '1.20.1' , yarn: '1.20.1+build.10' , loader: '0.16.14', baritone: 'baritone-api-fabric-1.10.5.jar' , fabricApi: '0.92.2+1.20.1'],
+    '1.20.2' : [mc: '1.20.2' , yarn: '1.20.2+build.4'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.10.6.jar' , fabricApi: '0.91.6+1.20.2'],
+    '1.20.4' : [mc: '1.20.4' , yarn: '1.20.4+build.3'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.10.7.jar' , fabricApi: '0.97.2+1.20.4'],
+    '1.20.6' : [mc: '1.20.6' , yarn: '1.20.6+build.3'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.10.8.jar' , fabricApi: '0.100.8+1.20.6'],
+    '1.21.1' : [mc: '1.21.1' , yarn: '1.21.1+build.2'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.11.3.jar' , fabricApi: '0.102.0+1.21.1'],
+    '1.21.3' : [mc: '1.21.3' , yarn: '1.21.3+build.2'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.12.0.jar' , fabricApi: '0.106.1+1.21.3'],
+    '1.21.4' : [mc: '1.21.4' , yarn: '1.21.4+build.2'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.13.1.jar' , fabricApi: '0.107.0+1.21.4'],
+    '1.21.5' : [mc: '1.21.5' , yarn: '1.21.5+build.1'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.14.0.jar' , fabricApi: '0.128.1+1.21.5'],
+    '1.21.8' : [mc: '1.21.8' , yarn: '1.21.8+build.1'  , loader: '0.16.14', baritone: 'baritone-api-fabric-1.15.0.jar' , fabricApi: '0.129.0+1.21.8'],
+    '1.21.10': [mc: '1.21.10', yarn: '1.21.10+build.1' , loader: '0.16.14', baritone: 'baritone-api-fabric-1.16.0.jar' , fabricApi: '0.134.1+1.21.10'],
+    '1.21.11': [mc: '1.21.11', yarn: '1.21.11+build.1' , loader: '0.16.14', baritone: 'baritone-api-fabric-1.17.0.jar' , fabricApi: '0.135.1+1.21.11'],
 ]
 
 if (!versionMap.containsKey(target)) {
-    throw new GradleException("Unknown target version: " + target + ". Available: " + versionMap.keySet())
+    throw new GradleException("Unknown target version: ${target}. Available: ${versionMap.keySet()} (plus 26.1/26.2/26.3 via the modern build)")
 }
 
 def v = versionMap[target]
 def mcVersion = v.mc
-def yarnVersion = v.yarn
-def baritoneJar = v.baritone
-def LOADER = '0.16.14'
-def isJava25 = mcVersion.startsWith('26.')
 
 group = 'baritonegui'
 base {
-    archivesName = 'baritonegui'
+    archivesName = "baritonegui-${mcVersion}"
 }
-version = mcVersion + '-1.0.0'
+version = modVersion
 
 repositories {
-    // 官方源优先（CI / 全球网络最可靠）。
+    // Official sources first (most reliable on CI / globally).
     mavenCentral()
     maven { url 'https://maven.fabricmc.net' }
-    // 以下为国内镜像，仅在官方源不可达时回退（本地构建加速用）。
+    // Fallback mirrors for local builds in mainland China.
     maven { url 'https://maven.aliyun.com/repository/public' }
     maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
     maven { url 'https://bmclapi2.bangbang93.com/maven/' }
@@ -74,40 +78,38 @@ repositories {
 
 dependencies {
     minecraft "com.mojang:minecraft:${mcVersion}"
-    // 26.x: Fabric does not publish yarn mappings yet, so this line will fail to
-    // resolve. The 26.x entries are kept for reference only.
-    mappings "net.fabricmc:yarn:${yarnVersion}:v2"
-    modImplementation "net.fabricmc:fabric-loader:${LOADER}"
+    mappings "net.fabricmc:yarn:${v.yarn}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${v.loader}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${v.fabricApi}"
     // Baritone is an OPTIONAL RUNTIME dependency, accessed purely via reflection
     // (see BaritoneBridge / BaritoneActions). There is NO compile-time dependency
     // on it, so the build does not need baritone-jars/ at all. End users must have
     // Baritone installed separately for the bridge to activate.
-    // (If you want to bundle/embed a specific Baritone build, uncomment below:)
-    // modImplementation files("baritone-jars/${baritoneJar}")
 }
 
 sourceSets {
     main {
-        java { srcDirs = [javaRoot] }
+        java { srcDirs = [javaRoot, commonJavaRoot] }
         resources { srcDirs = [resRoot] }
     }
 }
 
 processResources {
+    inputs.property 'version', modVersion
     inputs.property 'minecraft_range', mcVersion
     filesMatching('fabric.mod.json') {
-        expand 'minecraft_range': mcVersion
+        expand 'version': modVersion, 'minecraft_range': mcVersion
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
-    it.options.release = isJava25 ? 25 : 21
+    it.options.release = 21
+    it.options.encoding = 'UTF-8'
 }
 
 java {
-    sourceCompatibility = isJava25 ? JavaVersion.VERSION_25 : JavaVersion.VERSION_21
-    targetCompatibility = isJava25 ? JavaVersion.VERSION_25 : JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
 
 loom {

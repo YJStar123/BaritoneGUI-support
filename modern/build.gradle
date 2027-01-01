@@ -1,0 +1,88 @@
+// ---------------------------------------------------------------------------
+// Modern (Minecraft 26.x+) build.
+//
+// Minecraft 26.x ships unobfuscated, has no Yarn or Mojang mapping files, and is
+// built with Loom's no-remap plugin. This subproject therefore lives next to the
+// legacy Yarn build in the repository root; the release workflow builds each
+// target with the matching build:
+//   <= 1.21.11 : ./gradlew build
+//   >= 26.1    : ./gradlew -p modern build
+//
+// Properties:
+//   target    26.1 / 26.2 / 26.3 (default 26.3)
+//   version   Mod version; defaults to mod_version in ../gradle.properties
+// ---------------------------------------------------------------------------
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+    id 'maven-publish'
+}
+
+def target = (project.findProperty('target') ?: '26.3').toString()
+def rootProps = new Properties()
+rootProject.file('../gradle.properties').withInputStream { rootProps.load(it) }
+def modVersion = (project.findProperty('mod_version') ?: rootProps.getProperty('mod_version') ?: '1.0.0').toString()
+
+def versionMap = [
+    '26.1' : [mcRange: '26.1.x', loader: '0.20.1', fabricApi: '0.155.5+26.1.2', baritone: 'baritone-api-fabric-1.18.0.jar'],
+    '26.2' : [mcRange: '26.2.x', loader: '0.20.1', fabricApi: '0.161.2+26.2',   baritone: 'baritone-api-fabric-1.19.0.jar'],
+    '26.3' : [mcRange: '26.3.x', loader: '0.20.1', fabricApi: '0.170.0+26.3',   baritone: 'baritone-api-fabric-1.20.0.jar'],
+]
+
+if (!versionMap.containsKey(target)) {
+    throw new GradleException("Unknown modern target: ${target}. Available: ${versionMap.keySet()}")
+}
+def v = versionMap[target]
+
+group = 'baritonegui'
+base {
+    archivesName = "baritonegui-${target}"
+}
+version = modVersion
+
+repositories {
+    mavenCentral()
+    maven { url 'https://maven.fabricmc.net' }
+    maven { url 'https://maven.aliyun.com/repository/public' }
+    maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+}
+
+dependencies {
+    // 26.x is unobfuscated: no mappings and no mod remapping are required.
+    minecraft "com.mojang:minecraft:${target}"
+    implementation "net.fabricmc:fabric-loader:${v.loader}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${v.fabricApi}"
+    // Baritone stays an optional runtime dependency resolved through reflection.
+}
+
+sourceSets {
+    main {
+        java { srcDirs = ['../src-v3/main/java', '../src-common/main/java'] }
+        resources { srcDirs = ['../src/main/resources'] }
+    }
+}
+
+processResources {
+    inputs.property 'version', modVersion
+    inputs.property 'minecraft_range', v.mcRange
+    filesMatching('fabric.mod.json') {
+        expand 'version': modVersion, 'minecraft_range': v.mcRange
+    }
+    // Mixin on Java 25 needs the JAVA_25 compatibility level (legacy builds use JAVA_21).
+    filesMatching('baritonegui.mixins.json') {
+        filter { String line -> line.replace('JAVA_21', 'JAVA_25') }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+    it.options.encoding = 'UTF-8'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+    archiveClassifier = ''
+}

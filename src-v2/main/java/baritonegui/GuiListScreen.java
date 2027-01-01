@@ -1,40 +1,49 @@
 package baritonegui;
 
-import net.minecraft.client.gui.Click;
+import baritonegui.flight.Theme;
+import baritonegui.ui.Canvas;
+import baritonegui.ui.Ui;
+import baritonegui.ui.UiAnim;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.text.Text;
-
-import baritonegui.GuiActionPanel;
+import net.minecraft.client.gui.Click;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-/** Lists configured hotkeys with edit / delete, plus an "add" button. */
+/** Hotkey manager: animated card list with edit / delete and add. */
 public class GuiListScreen extends Screen {
 
     private final Screen parent;
     private List<Hotkey> hotkeys;
-    private int scroll = 0;
-    private int maxScroll = 0;
+    private double scroll;
+    private double scrollTarget;
+    private double maxScroll;
+    private int panelX, panelY, panelW, panelH;
+    private long openedAt = System.nanoTime();
+    private long closingAt;
+    private boolean closing;
+    private int mouseX, mouseY;
+    private final List<Hot> hots = new ArrayList<>();
+    private final Map<String, UiAnim> anims = new HashMap<>();
+    private long lastFrame;
 
-    private static class Region {
-        int x, y, w, ht;
-        Hotkey hotkey;
-        boolean delete;
+    private static final class Hot {
+        final int x, y, w, h;
+        final Runnable action;
+        final String id;
 
-        Region(int x, int y, int w, int ht, Hotkey hotkey, boolean delete) {
+        Hot(int x, int y, int w, int h, String id, Runnable action) {
             this.x = x;
             this.y = y;
             this.w = w;
-            this.ht = ht;
-            this.hotkey = hotkey;
-            this.delete = delete;
+            this.h = h;
+            this.id = id;
+            this.action = action;
         }
     }
-
-    private final List<Region> regions = new ArrayList<>();
 
     public GuiListScreen(Screen parent) {
         super(Lang.tx("baritonegui.screen.hotkeys", "BaritoneGUI - 快捷键管理"));
@@ -42,130 +51,175 @@ public class GuiListScreen extends Screen {
         this.hotkeys = new ArrayList<>(HotkeyManager.getHotkeys());
     }
 
+    private static String tr(String key, String fallback) {
+        return Lang.tx(key, fallback).getString();
+    }
+
+    private UiAnim anim(String key) {
+        return anims.computeIfAbsent(key, k -> new UiAnim());
+    }
+
     @Override
     protected void init() {
-        int by = this.height - 28;
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.add", "+ 添加快捷键"), b -> {
-            Hotkey h = new Hotkey(Lang.tx("baritonegui.list.newHotkey", "新快捷键").getString(), -1, false, false, false, "", true);
-            this.client.setScreen(new GuiEditScreen(this, h, this.hotkeys, true));
-        }).dimensions(this.width / 2 - 205, by, 130, 20).build());
+        panelW = Math.min(Math.max(360, this.width - 24), 760);
+        panelH = Math.min(Math.max(240, this.height - 24), 480);
+        panelX = (this.width - panelW) / 2;
+        panelY = (this.height - panelH) / 2;
+        openedAt = System.nanoTime();
+    }
 
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.done", "完成"), b -> this.close())
-                .dimensions(this.width / 2 + 75, by, 130, 20).build());
-
-        this.addDrawableChild(ButtonWidget.builder(Lang.tx("baritonegui.button.panel", "操作面板"), b ->
-                this.client.setScreen(new GuiActionPanel(this))
-        ).dimensions(8, by, 112, 20).build());
+    private void button(Canvas c, String id, int x, int y, int w, int h, String label, Ui.Style style, boolean enabled, Runnable action) {
+        UiAnim a = anim(id);
+        boolean hov = enabled && Ui.inside(mouseX, mouseY, x, y, w, h);
+        double hv = a.update(hov, 16);
+        Ui.button(c, x, y, w, h, label, style, hv, a.pressPulse(), enabled);
+        if (enabled) hots.add(new Hot(x, y, w, h, id, () -> {
+            a.press();
+            action.run();
+        }));
     }
 
     @Override
-    public void render(DrawContext ctx, int mx, int my, float d) {
-        super.render(ctx, mx, my, d);
-        this.regions.clear();
+    public void renderBackground(DrawContext g, int mx, int my, float partial) {
+    }
 
-        int listTop = 46;
-        int listBottom = this.height - 40;
-        int rowH = 26;
-        int left = 20;
-        int right = this.width - 36;
-        int visible = Math.max(1, (listBottom - listTop) / rowH);
-
-        maxScroll = Math.max(0, this.hotkeys.size() - visible);
-        if (scroll < 0) scroll = 0;
-        if (scroll > maxScroll) scroll = maxScroll;
-
-        ctx.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 8, 0xFFFFFFFF);
-        boolean ba = BaritoneBridge.isAvailable();
-        String status = ba ? Lang.tx("baritonegui.status.detected", "已检测到").getString()
-                : Lang.tx("baritonegui.status.notDetected", "未检测到(需安装Baritone)").getString();
-        ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Lang.tx1("baritonegui.list.info", "打开界面默认键: B   |   Baritone状态: %s", status),
-                this.width / 2, 26, ba ? 0xFF55FF55 : 0xFFFFAA55);
-
-        if (this.hotkeys.isEmpty()) {
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    Lang.tx("baritonegui.list.empty", "暂无快捷键，点击左下方 “+ 添加快捷键”"),
-                    this.width / 2, listTop + 20, 0xFFAAAAAA);
+    @Override
+    public void render(DrawContext g, int mx, int my, float partial) {
+        long now = System.nanoTime();
+        if (closing && now - closingAt >= 170_000_000L) {
+            this.client.setScreen(parent);
             return;
         }
+        mouseX = mx;
+        mouseY = my;
+        double dt = lastFrame == 0 ? 0.016 : Math.min(0.06, (now - lastFrame) / 1e9);
+        lastFrame = now;
+        double open = closing ? 1 - Theme.easeInCubic((now - closingAt) / 170_000_000.0)
+                : Theme.easeOutQuint((now - openedAt) / 240_000_000.0);
+        Canvas c = new UiCanvas(this.client, g);
+        c.fill(0, 0, c.width(), c.height(), Theme.withAlpha(0xFF07090E, 0.58 * open));
+        c.push();
+        c.translate(0, (float) ((1 - open) * 12));
+        Ui.panel(c, panelX, panelY, panelW, panelH, 16);
 
-        int count = Math.min(visible, this.hotkeys.size() - scroll);
-        int cmdLeft = left + 200;
-        int cmdMaxW = (right - cmdLeft) - 70;
-        for (int i = 0; i < count; i++) {
-            int idx = scroll + i;
-            Hotkey h = this.hotkeys.get(idx);
-            int y = listTop + i * rowH;
-            int bg = (i % 2 == 0) ? 0x55222222 : 0x55333333;
-            ctx.fill(left, y, right, y + rowH - 2, bg);
+        c.text(tr("baritonegui.screen.hotkeys", "BaritoneGUI - 快捷键管理"), panelX + 20, panelY + 18, Theme.TEXT);
+        boolean ba = BaritoneBridge.isAvailable();
+        String status = ba ? tr("baritonegui.status.connected", "Baritone 已连接") : tr("baritonegui.status.disconnected", "Baritone 未连接");
+        int sw = Ui.chipWidth(c, status) + 10;
+        Ui.rounded(c, panelX + panelW - 58 - sw, panelY + 17, sw, 18, 9, Theme.withAlpha(ba ? Theme.SUCCESS : Theme.DANGER, 0.12));
+        Ui.rounded(c, panelX + panelW - 50 - sw, panelY + 24, 5, 5, 3, ba ? Theme.SUCCESS : Theme.DANGER);
+        c.text(status, panelX + panelW - 41 - sw, panelY + 22, ba ? Theme.SUCCESS : Theme.DANGER);
 
-            String label = (h.label == null || h.label.isEmpty()) ? Lang.tx("baritonegui.list.unnamed", "(未命名)").getString() : h.label;
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(label), left + 6, y + 4, 0xFFFFFFFF);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(h.keyComboText()), left + 6, y + 14, 0xFF66CCFF);
+        int listX = panelX + 18;
+        int listW = panelW - 36;
+        int listTop = panelY + 52;
+        int listBottom = panelY + panelH - 52;
+        int rowH = 46;
+        int gap = 6;
 
-            String cmd = (h.command == null) ? "" : h.command;
-            if (this.textRenderer.getWidth(cmd) > cmdMaxW) {
-                cmd = this.textRenderer.trimToWidth(cmd, Math.max(10, cmdMaxW - 10)) + "…";
-            }
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(cmd), cmdLeft, y + 4, 0xFFCCCCCC);
-            ctx.drawTextWithShadow(this.textRenderer,
-                    Lang.tx(h.enabled ? "baritonegui.state.enabled" : "baritonegui.state.disabled",
-                            h.enabled ? "启用" : "禁用"),
-                    cmdLeft, y + 14,
-                    h.enabled ? 0xFF55FF55 : 0xFFFF5555);
+        scroll += (scrollTarget - scroll) * (1 - Math.exp(-dt * 18));
+        if (Math.abs(scrollTarget - scroll) < 0.2) scroll = scrollTarget;
+        scroll = Math.max(0, Math.min(maxScroll, scroll));
 
-            int delW = 54;
-            int delX = right - delW;
-            regions.add(new Region(left, y, right - left - delW, rowH - 2, h, false));
-            ctx.fill(delX, y, delX + delW, y + rowH - 2, 0x66333333);
-            ctx.drawCenteredTextWithShadow(this.textRenderer, Lang.tx("baritonegui.button.delete", "删除"),
-                    delX + delW / 2, y + 7, 0xFFFF7777);
-            regions.add(new Region(delX, y, delW, rowH - 2, h, true));
+        hots.clear();
+        // Footer buttons (registered before list so list items can overlay them in draw order? list is scissored)
+        int by = panelY + panelH - 38;
+        button(c, "add", listX, by, 128, 26, "+ " + tr("baritonegui.button.addHotkeyShort", "添加快捷键"), Ui.Style.PRIMARY, true, () -> {
+            Hotkey h = new Hotkey(tr("baritonegui.list.newHotkey", "新快捷键"), -1, false, false, false, "", true);
+            this.client.setScreen(new GuiEditScreen(this, h, this.hotkeys, true));
+        });
+        button(c, "done", listX + listW - 96, by, 96, 26, tr("baritonegui.button.done", "完成"), Ui.Style.SECONDARY, true, this::beginClose);
+
+        int total = hotkeys.size() * (rowH + gap) - gap;
+        maxScroll = Math.max(0, total - (listBottom - listTop));
+
+        c.enableScissor(listX - 4, listTop - 2, listX + listW + 4, listBottom + 2);
+        if (hotkeys.isEmpty()) {
+            Ui.textCentered(c, tr("baritonegui.list.empty", "暂无快捷键，点击左下角 “+ 添加快捷键”"), listX + listW / 2, listTop + 30, Theme.MUTED);
         }
+        for (int i = 0; i < hotkeys.size(); i++) {
+            Hotkey h = hotkeys.get(i);
+            int y = listTop + i * (rowH + gap) - (int) Math.round(scroll);
+            if (y + rowH < listTop - 2 || y > listBottom + 2) continue;
+            boolean hov = Ui.inside(mx, my, listX, Math.max(y, listTop), listW, rowH);
+            double hv = anim("row" + h.id).update(hov, 14);
+            Ui.rounded(c, listX, y, listW, rowH, 10, Theme.blend(Theme.CARD, Theme.CARD_HOVER, hv));
+            Ui.rounded(c, listX, y + 12, 3, rowH - 24, 1, Theme.blend(Theme.ACCENT, Theme.ACCENT_2, hv));
+
+            String label = (h.label == null || h.label.isEmpty()) ? tr("baritonegui.list.unnamed", "(未命名)") : h.label;
+            int keyW = Ui.chipWidth(c, h.keyComboText());
+            c.text(Ui.ellipsize(c, label, listW - keyW - 80), listX + 14, y + 9, Theme.TEXT);
+            String cmd = h.command == null ? "" : h.command;
+            c.text(Ui.ellipsize(c, cmd, listW - 110), listX + 14, y + 25, Theme.MUTED);
+
+            Ui.rounded(c, listX + listW - keyW - 52, y + 8, keyW, 16, 5, Theme.withAlpha(Theme.ACCENT, 0.14));
+            c.text(h.keyComboText(), listX + listW - keyW - 46, y + 12, Theme.ACCENT);
+            String st = h.enabled ? tr("baritonegui.state.enabled", "启用") : tr("baritonegui.state.disabled", "禁用");
+            Ui.textRight(c, st, listX + listW - 58, y + 28, h.enabled ? Theme.SUCCESS : Theme.DANGER);
+
+            int delW = 46;
+            int delX = listX + listW - delW - 4;
+            boolean delHov = Ui.inside(mx, my, delX, y + (rowH - 22) / 2, delW - 6, 22);
+            double dh = anim("del" + h.id).update(delHov, 18);
+            Ui.button(c, delX, y + (rowH - 22) / 2, delW - 6, 22, tr("baritonegui.button.delete", "删除"), Ui.Style.DANGER,
+                    dh, anim("del" + h.id).pressPulse(), true);
+            hot(listX, y, listW - 58, rowH, "row" + h.id, () -> {
+                anim("row" + h.id).press();
+                this.client.setScreen(new GuiEditScreen(this, h, this.hotkeys, false));
+            });
+            hot(delX, y + (rowH - 22) / 2, delW - 6, 22, "del" + h.id, () -> {
+                anim("del" + h.id).press();
+                this.hotkeys.remove(h);
+                HotkeyConfig.save(this.hotkeys);
+                HotkeyManager.setHotkeys(this.hotkeys);
+                scrollTarget = Math.min(scrollTarget, Math.max(0, maxScroll - rowH - gap));
+            });
+        }
+        c.disableScissor();
+
+        Ui.scrollbar(c, listX + listW + 4, listTop, listBottom - listTop,
+                listBottom - listTop, listBottom - listTop + (int) maxScroll, (int) Math.round(scroll));
+
+        c.pop();
+        String overlay = ChatCapture.currentOverlay();
+        if (overlay != null) OverlayRenderer.draw(c, overlay);
     }
 
-    // NOTE: no @Override — Screen.mouseScrolled is 3-arg on 1.20.x and 4-arg on 1.21+.
-    // Defining both overloads (without the annotation) lets the correct one override at runtime.
-    public boolean mouseScrolled(double mx, double my, double amount) {
-        if (amount != 0) {
-            scroll = Math.max(0, Math.min(maxScroll, scroll - (int) amount));
-        }
-        return true;
-    }
-
-    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
-        if (vertical != 0) {
-            scroll = Math.max(0, Math.min(maxScroll, scroll - (int) vertical));
-        }
-        return true;
+    private void hot(int x, int y, int w, int h, String id, Runnable action) {
+        hots.add(new Hot(x, y, w, h, id, action));
     }
 
     @Override
-    public boolean mouseClicked(Click click, boolean bl) {
-        double mx = click.x();
-        double my = click.y();
-        int button = click.button();
-        if (super.mouseClicked(click, bl)) return true;
-        for (Region r : regions) {
-            if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.ht) {
-                if (r.delete) {
-                    this.hotkeys.remove(r.hotkey);
-                    HotkeyConfig.save(this.hotkeys);
-                    HotkeyManager.setHotkeys(this.hotkeys);
-                    this.client.setScreen(new GuiListScreen(this.parent));
-                } else {
-                    this.client.setScreen(new GuiEditScreen(this, r.hotkey, this.hotkeys, false));
+    public boolean mouseClicked(Click event, boolean doubleClick) {
+        if (closing) return true;
+        if (event.button() == Keys.MOUSE_BUTTON_LEFT) {
+            for (int i = hots.size() - 1; i >= 0; i--) {
+                Hot hot = hots.get(i);
+                if (Ui.inside(event.x(), event.y(), hot.x, hot.y, hot.w, hot.h)) {
+                    hot.action.run();
+                    return true;
                 }
-                return true;
             }
         }
-        return false;
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        if (vertical != 0) scrollTarget = Math.max(0, Math.min(maxScroll, scrollTarget - vertical * 40));
+        return true;
+    }
+
+    private void beginClose() {
+        if (closing) return;
+        closing = true;
+        closingAt = System.nanoTime();
     }
 
     @Override
     public void close() {
         HotkeyConfig.save(this.hotkeys);
         HotkeyManager.setHotkeys(this.hotkeys);
-        this.client.setScreen(this.parent);
+        beginClose();
     }
 }

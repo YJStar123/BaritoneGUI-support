@@ -18,27 +18,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - 1.20.1
-          - 1.20.2
-          - 1.20.4
-          - 1.20.6
-          - 1.21.1
-          - 1.21.3
-          - 1.21.4
-          - 1.21.5
-          - 1.21.8
-          - 1.21.10
-          - 1.21.11
+        include:
+          - { target: '1.20.1',  project: '.',     java: '21' }
+          - { target: '1.20.2',  project: '.',     java: '21' }
+          - { target: '1.20.4',  project: '.',     java: '21' }
+          - { target: '1.20.6',  project: '.',     java: '21' }
+          - { target: '1.21.1',  project: '.',     java: '21' }
+          - { target: '1.21.3',  project: '.',     java: '21' }
+          - { target: '1.21.4',  project: '.',     java: '21' }
+          - { target: '1.21.5',  project: '.',     java: '21' }
+          - { target: '1.21.8',  project: '.',     java: '21' }
+          - { target: '1.21.10', project: '.',     java: '21' }
+          - { target: '1.21.11', project: '.',     java: '21' }
+          - { target: '26.1',    project: 'modern', java: '25' }
+          - { target: '26.2',    project: 'modern', java: '25' }
+          - { target: '26.3',    project: 'modern', java: '25' }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ matrix.java }}
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -46,16 +49,44 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Resolve mod version
+        id: version
+        run: |
+          VERSION=$(grep -E '^[[:space:]]*mod_version[[:space:]]*=' gradle.properties | head -n1 | cut -d= -f2 | tr -d '[:space:]\r')
+          if [ -z "$VERSION" ]; then
+            echo "::error::mod_version is missing from gradle.properties"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version ${VERSION} for ${{ matrix.target }}"
+
       - name: Build with Gradle
         env:
           ORG_GRADLE_PROJECT_target: ${{ matrix.target }}
-        run: ./gradlew clean build --no-daemon
+        run: |
+          if [ "${{ matrix.project }}" = "modern" ]; then
+            ./gradlew -p modern clean build --no-daemon
+          else
+            ./gradlew clean build --no-daemon
+          fi
+
+      - name: Verify artifact name and metadata
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          JAR="${{ matrix.project == 'modern' && 'modern' || '.' }}/build/libs/baritonegui-${{ matrix.target }}-${VERSION}.jar"
+          echo "Expecting $JAR"
+          test -f "$JAR"
+          ls -l "$JAR"
+          unzip -p "$JAR" fabric.mod.json | tee /tmp/fabric.mod.json
+          grep -q "\"version\": \"${VERSION}\"" /tmp/fabric.mod.json
+          grep -q "baritonegui.mixins.json" /tmp/fabric.mod.json
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: baritonegui-${{ matrix.target }}
-          path: build/libs/*.jar
+          name: baritonegui-${{ matrix.target }}-${{ steps.version.outputs.version }}
+          path: ${{ matrix.project == 'modern' && 'modern' || '.' }}/build/libs/baritonegui-${{ matrix.target }}-${{ steps.version.outputs.version }}.jar
           if-no-files-found: error
 
   release:
@@ -63,26 +94,51 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-
-    environment:
-      name: release
-
     permissions:
       contents: write
-
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve and verify release version
+        id: version
+        run: |
+          VERSION=$(grep -E '^[[:space:]]*mod_version[[:space:]]*=' gradle.properties | head -n1 | cut -d= -f2 | tr -d '[:space:]\r')
+          TAG="${GITHUB_REF_NAME}"
+          echo "tag=${TAG} version=${VERSION}"
+          if [ "${TAG}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${TAG} does not match gradle.properties mod_version=${VERSION}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: List artifacts
-        run: ls -R artifacts
+      - name: Verify artifacts match release version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ls -R artifacts
+          COUNT=$(find artifacts -maxdepth 1 -name '*.jar' | wc -l)
+          echo "Found ${COUNT} jars"
+          test "${COUNT}" -eq 14
+          for jar in artifacts/*.jar; do
+            case "$(basename "$jar")" in
+              *-"${VERSION}".jar) ;;
+              *) echo "::error::Artifact version mismatch: $jar (expected -${VERSION}.jar)"; exit 1 ;;
+            esac
+          done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          name: v${{ steps.version.outputs.version }}
+          tag_name: v${{ steps.version.outputs.version }}
           files: artifacts/*.jar
+          fail_on_unmatched_files: true
           generate_release_notes: true

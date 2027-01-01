@@ -1,16 +1,20 @@
 {
   "schemaVersion": 1,
   "id": "baritonegui",
-  "version": "1.0.0",
+  "version": "${version}",
   "name": "BaritoneGUI Support (Fabric)",
-  "description": "可配置、可扩展的 Baritone 快捷键 GUI：为寻路 / 挖掘 / 跟随 / 建造等核心功能绑定自定义热键，支持增删改与冲突检测。",
-  "authors": ["BaritoneGUI"],
+  "description": "为 Baritone 提供现代化图形面板的 Fabric 客户端模组：命令与设置快捷面板、自定义热键、下界鞘翅长途飞行规划、探索巡航、HUD 与飞行统计。",
+  "authors": [
+    "BaritoneGUI"
+  ],
   "contact": {},
   "license": "MIT",
   "icon": "icon.png",
   "environment": "client",
   "entrypoints": {
-    "client": ["baritonegui.BaritoneGuiMod"]
+    "client": [
+      "baritonegui.BaritoneGuiMod"
+    ]
   },
   "depends": {
     "fabricloader": ">=0.15.0",
@@ -19,5 +23,7 @@
   "suggests": {
     "baritone": "*"
   },
-  "mixins": ["baritonegui.mixins.json"]
+  "mixins": [
+    "baritonegui.mixins.json"
+  ]
 }
