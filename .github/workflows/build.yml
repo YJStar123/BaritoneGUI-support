@@ -19,17 +19,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: '1.20.1',  project: '.',     java: '21' }
-          - { target: '1.20.2',  project: '.',     java: '21' }
-          - { target: '1.20.4',  project: '.',     java: '21' }
-          - { target: '1.20.6',  project: '.',     java: '21' }
-          - { target: '1.21.1',  project: '.',     java: '21' }
-          - { target: '1.21.3',  project: '.',     java: '21' }
-          - { target: '1.21.4',  project: '.',     java: '21' }
-          - { target: '1.21.5',  project: '.',     java: '21' }
-          - { target: '1.21.8',  project: '.',     java: '21' }
-          - { target: '1.21.10', project: '.',     java: '21' }
-          - { target: '1.21.11', project: '.',     java: '21' }
+          - { target: '1.20.1',  project: '.',     java: '25' }
+          - { target: '1.20.2',  project: '.',     java: '25' }
+          - { target: '1.20.4',  project: '.',     java: '25' }
+          - { target: '1.20.6',  project: '.',     java: '25' }
+          - { target: '1.21.1',  project: '.',     java: '25' }
+          - { target: '1.21.3',  project: '.',     java: '25' }
+          - { target: '1.21.4',  project: '.',     java: '25' }
+          - { target: '1.21.5',  project: '.',     java: '25' }
+          - { target: '1.21.8',  project: '.',     java: '25' }
+          - { target: '1.21.10', project: '.',     java: '25' }
+          - { target: '1.21.11', project: '.',     java: '25' }
           - { target: '26.1',    project: 'modern', java: '25' }
           - { target: '26.2',    project: 'modern', java: '25' }
           - { target: '26.3',    project: 'modern', java: '25' }

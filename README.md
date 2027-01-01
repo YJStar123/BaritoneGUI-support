@@ -40,9 +40,9 @@
 
 | 版本 | 源码树 | 构建方式 | JDK |
 | --- | --- | --- | --- |
-| 1.20.1 / 1.20.2 / 1.20.4 / 1.20.6 | `src` | 根项目（Yarn） | 21 |
-| 1.21.1 / 1.21.3 / 1.21.4 / 1.21.5 / 1.21.8 | `src` | 根项目（Yarn） | 21 |
-| 1.21.10 / 1.21.11 | `src-v2` | 根项目（Yarn） | 21 |
+| 1.20.1 / 1.20.2 / 1.20.4 / 1.20.6 | `src` | 根项目（Yarn） | 25（字节码目标 21） |
+| 1.21.1 / 1.21.3 / 1.21.4 / 1.21.5 / 1.21.8 | `src` | 根项目（Yarn） | 25（字节码目标 21） |
+| 1.21.10 / 1.21.11 | `src-v2` | 根项目（Yarn） | 25（字节码目标 21） |
 | **26.1 / 26.2 / 26.3** | `src-v3` | **`modern` 子项目**（Mojang 官方映射 / 无混淆、无需 remap） | **25** |
 
 - `src`：旧输入 API（`mouseClicked(double, double, int)` / `keyPressed(int, int, int)` / `TextFieldWidget` 旧事件）。
@@ -56,8 +56,7 @@
 
 ## 环境要求
 
-- **JDK 21**（构建 1.20.x – 1.21.11）。
-- **JDK 25**（构建 26.x）。
+- **JDK 25**（Gradle / Loom 1.20.2 的运行环境；旧版目标仍以 `--release 21` 编译为 Java 21 字节码，26.x 目标编译为 Java 25 字节码）。
 - **Gradle 9.9.4**：仓库已内置 `gradlew` / `gradlew.bat`（Gradle Wrapper），无需单独安装 Gradle。
 - **Baritone 26.x**：运行时安装对应版本的原版 Baritone（26.1 → 1.18.0，26.2 → 1.19.0，26.3 → 1.20.0，均为 Fabric 版）。Baritone 仅作为可选运行时依赖，通过反射调用，编译**不需要** `baritone-jars/` 目录。
 
@@ -70,7 +69,7 @@
 脚本会自动选择源码树与构建项目（1.20.x–1.21.11 走根项目并镜像源码，26.x 走 `modern` 子项目），完成后把产物复制到 `release/`。
 
 ```powershell
-# 默认构建 1.21.1（JDK 21）
+# 默认构建 1.21.1（需 JAVA_HOME 指向 JDK 25）
 powershell -ExecutionPolicy Bypass -File gen_build.ps1
 
 # 构建 1.21.11

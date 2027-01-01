@@ -22,7 +22,8 @@
 
 .PARAMETER Jdk
     Optional JDK home. When set, JAVA_HOME is pointed at it before building.
-    Use JDK 21 for legacy targets and JDK 25 for 26.x targets.
+    Use JDK 25 for every target (Loom 1.20.2 runs on Java 25; legacy targets
+    are still compiled with --release 21).
 #>
 param(
     [string]$ProjRoot = $PSScriptRoot,
