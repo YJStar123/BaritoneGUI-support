@@ -30,7 +30,7 @@ public class Hotkey {
     }
 
     public boolean isAssigned() {
-        return keyCode >= 0;
+        return HotkeyRules.isAssigned(this);
     }
 
     public String keyComboText() {

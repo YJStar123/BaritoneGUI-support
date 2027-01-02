@@ -24,6 +24,7 @@ public final class FlightManager {
 
     private static String message;
     private static long messageUntil;
+    private static String flightWorldKey = "";
 
     private static SurveyPlanner planner;
     private static SurveyPlanner.Config surveyConfig;
@@ -136,16 +137,25 @@ public final class FlightManager {
     public static String startFlight(int x, int z, int px, int pz, int durability, boolean inNether) {
         surveyActive = false;
         paused = false;
-        String error = startFlightInternal(x, z, px, pz, durability, inNether);
+        String error = startFlightInternal(x, z, px, pz, durability, inNether, true, worldKeyOf(null));
         if (error != null) {
             surveyActive = false;
         }
         return error;
     }
 
-    private static String startFlightInternal(int x, int z, int px, int pz, int durability, boolean inNether) {
+    private static String worldKeyOf(String worldKey) {
+        return worldKey == null ? "" : worldKey;
+    }
+
+    /**
+     * @param requireNether true for manual elytra trips (Nether only); exploration
+     *                      modes pass false so they can run in every dimension.
+     */
+    private static String startFlightInternal(int x, int z, int px, int pz, int durability,
+                                              boolean inNether, boolean requireNether, String worldKey) {
         if (!BaritoneBridge.isAvailable()) return "未检测到 Baritone，无法控制飞行";
-        if (!inNether) return "进入下界后才能起飞";
+        if (requireNether && !inNether) return "进入下界后才能起飞";
         if (!BaritoneBridge.elytraAvailable()) return "当前 Baritone 版本不提供鞘翅接口";
         if (!BaritoneBridge.elytraLoaded()) return "鞘翅寻路不可用（当前系统未加载本地库）";
         if (Math.abs((long) x) > SurveyPlanner.WORLD_LIMIT || Math.abs((long) z) > SurveyPlanner.WORLD_LIMIT) {
@@ -159,6 +169,7 @@ public final class FlightManager {
         targetZ = z;
         hasTarget = true;
         paused = false;
+        flightWorldKey = worldKeyOf(worldKey);
         etaSmoothed = -1;
         etaForRemaining = -1;
         lastEtaNanos = 0;
@@ -203,7 +214,7 @@ public final class FlightManager {
                                      boolean inNether, String worldKey) {
         if (surveyActive) return "请先结束当前探索";
         if (!BaritoneBridge.isAvailable()) return "未检测到 Baritone，无法开始探索";
-        if (!inNether) return "进入下界后才能探索";
+        if (!BaritoneBridge.elytraAvailable()) return "当前 Baritone 版本不提供鞘翅接口";
         if (!BaritoneBridge.elytraLoaded()) return "鞘翅寻路不可用（当前系统未加载本地库）";
         SurveyPlanner.Config c = new SurveyPlanner.Config(
                 centerX, centerZ, settings.surveyRadius, settings.surveySpacing, settings.surveyLimit,
@@ -229,7 +240,7 @@ public final class FlightManager {
             planner = null;
             return "范围内没有符合条件的新目标";
         }
-        String error = startFlightInternal(first[0], first[1], px, pz, durability, inNether);
+        String error = startFlightInternal(first[0], first[1], px, pz, durability, inNether, false, surveyWorldKey);
         if (error != null) {
             planner = null;
             return error;
@@ -266,20 +277,23 @@ public final class FlightManager {
     public static void tick(int px, int py, int pz, int durability, boolean fallFlying, boolean inNether,
                             int fireworksConsumed, String worldKey, long nowNanos) {
         tickCounter++;
-        if (!inNether) {
-            if (tracker.isRunning() && !paused) {
+        // Exploration modes work in every dimension, and manual flights track the
+        // dimension they started in; switching dimension ends the active trip.
+        if (tracker.isRunning() && worldKey != null && !worldKey.isEmpty()) {
+            if (flightWorldKey.isEmpty()) {
+                flightWorldKey = worldKey;
+            } else if (!flightWorldKey.equals(worldKey)) {
                 boolean wasSurvey = surveyActive;
-                finishTracker();
-                paused = false;
-                hasTarget = false;
                 if (wasSurvey) {
-                    surveyActive = false;
-                    notify("已离开下界，探索结束");
+                    finishSurveyInternal("世界已切换，探索结束");
                 } else {
-                    notify("已离开下界，飞行结束");
+                    finishTracker();
+                    paused = false;
+                    hasTarget = false;
+                    notify("世界已切换，飞行结束");
                 }
+                return;
             }
-            return;
         }
 
         boolean active = BaritoneBridge.elytraActive();

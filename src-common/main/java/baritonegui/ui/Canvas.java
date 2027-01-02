@@ -30,4 +30,10 @@ public interface Canvas {
     void translate(float x, float y);
 
     void pop();
+
+    /**
+     * Applies an additional global zoom factor to every following draw call of the
+     * current frame (logical coordinates stay the same, pixels scale by {@code zoom}).
+     */
+    void setZoom(float zoom);
 }

@@ -9,6 +9,7 @@ public final class UiCanvas implements Canvas {
 
     private final Minecraft mc;
     private final GuiGraphicsExtractor g;
+    private float zoom = 1f;
 
     public UiCanvas(Minecraft mc, GuiGraphicsExtractor g) {
         this.mc = mc;
@@ -78,5 +79,13 @@ public final class UiCanvas implements Canvas {
     @Override
     public void pop() {
         g.pose().popMatrix();
+    }
+
+    @Override
+    public void setZoom(float zoom) {
+        this.zoom = zoom <= 0 ? 1f : zoom;
+        if (Math.abs(this.zoom - 1f) > 0.0005f) {
+            g.pose().scale(this.zoom, this.zoom);
+        }
     }
 }

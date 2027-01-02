@@ -20,12 +20,13 @@ public final class OverlayRenderer {
         if (text == null) return;
         String clean = text.replaceAll("§.", "");
         if (clean.isEmpty()) return;
-        int w = Math.min(c.width() - 24, Math.max(c.textWidth(clean) + 28, 60));
+        String shown = Ui.ellipsize(c, clean, Math.max(40, c.width() - 60));
+        int w = Math.min(c.width() - 24, Math.max(c.textWidth(shown) + 28, 60));
         int x = (c.width() - w) / 2;
         int y = 16;
         Ui.shadow(c, x, y, w, 22, 11);
-        Ui.rounded(c, x, y, w, 22, 11, Theme.withAlpha(0xFF8FA3C8, 0.35));
-        Ui.rounded(c, x + 1, y + 1, w - 2, 20, 10, 0xEE181B24);
+        Ui.rounded(c, x, y, w, 22, 11, Theme.withAlpha(Theme.ACCENT, 0.35));
+        Ui.rounded(c, x + 1, y + 1, w - 2, 20, 10, Theme.PANEL_SOLID);
         Ui.rounded(c, x + 9, y + 8, 5, 5, 3, Theme.ACCENT_2);
         c.text(Ui.ellipsize(c, clean, w - 36), x + 19, y + 7, Theme.TEXT);
     }

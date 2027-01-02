@@ -13,20 +13,22 @@ import java.util.Map;
  * stays compatible across Baritone builds that keep the public
  * {@code baritone.api} surface.
  *
- * <p>Resolved call chain:
- * <pre>
- *   BaritoneAPI.getProvider()
- *     .getPrimaryBaritone()
- *       .getCommandManager().execute(String)
- *       .getElytraProcess().pathTo(Goal) / isLoaded() / isActive() / currentDestination()
- *       .getCustomGoalProcess().setGoal(Goal)
- *       .getPathingBehavior().cancelEverything()
- * </pre>
+ * <p>Every reflective call is resolved against the <em>public interface</em>
+ * ({@code IBaritone}, {@code ICommandManager}, {@code IElytraProcess}, ...) rather
+ * than the concrete implementation class. Baritone's optimized builds ship
+ * package-private / obfuscated implementation classes; looking methods up on
+ * {@code obj.getClass()} made {@code Method.invoke} throw
+ * {@code IllegalAccessException}, which is why an installed Baritone could still
+ * be reported as "not detected".
  */
 public final class BaritoneBridge {
 
+    private static final Object LOCK = new Object();
     private static boolean initialized = false;
+    private static long lastAttemptMs = 0;
     private static boolean available = false;
+    private static String failure = "";
+
     private static Object commandManager = null;
     private static Object primary = null;
     private static Object elytraProcess = null;
@@ -46,91 +48,147 @@ public final class BaritoneBridge {
     private BaritoneBridge() {
     }
 
-    private static synchronized void init() {
-        if (initialized) return;
-        initialized = true;
+    private static void clear() {
+        commandManager = null;
+        primary = null;
+        elytraProcess = null;
+        customGoalProcess = null;
+        pathingBehavior = null;
+        settingsObject = null;
+        executeMethod = null;
+        elytraPathToGoal = null;
+        elytraIsLoaded = null;
+        elytraIsActive = null;
+        elytraCurrentDestination = null;
+        customSetGoal = null;
+        cancelEverything = null;
+        goalXZConstructor = null;
+        byLowerNameField = null;
+    }
+
+    private static Method iface(Class<?> owner, String name, Class<?>... params) {
         try {
-            Class<?> api = Class.forName("baritone.api.BaritoneAPI");
-            Method getProvider = api.getMethod("getProvider");
-            Object provider = getProvider.invoke(null);
-
-            Method getPrimary = provider.getClass().getMethod("getPrimaryBaritone");
-            primary = getPrimary.invoke(provider);
-
-            Method getCmd = primary.getClass().getMethod("getCommandManager");
-            commandManager = getCmd.invoke(primary);
-            executeMethod = commandManager.getClass().getMethod("execute", String.class);
-
-            try {
-                Method getElytra = primary.getClass().getMethod("getElytraProcess");
-                elytraProcess = getElytra.invoke(primary);
-                if (elytraProcess != null) {
-                    Class<?> goalClass = Class.forName("baritone.api.pathing.goals.Goal");
-                    elytraPathToGoal = elytraProcess.getClass().getMethod("pathTo", goalClass);
-                    elytraPathToGoal.setAccessible(true);
-                    elytraIsLoaded = elytraProcess.getClass().getMethod("isLoaded");
-                    elytraIsLoaded.setAccessible(true);
-                    elytraIsActive = elytraProcess.getClass().getMethod("isActive");
-                    elytraIsActive.setAccessible(true);
-                    try {
-                        elytraCurrentDestination = elytraProcess.getClass().getMethod("currentDestination");
-                        elytraCurrentDestination.setAccessible(true);
-                    } catch (NoSuchMethodException ignored) {
-                        elytraCurrentDestination = null;
-                    }
-                }
-            } catch (Throwable t) {
-                elytraProcess = null;
-                BaritoneGuiMod.LOG.warn("Baritone elytra API unavailable: {}", t.toString());
-            }
-
-            try {
-                Class<?> goalXZ = Class.forName("baritone.api.pathing.goals.GoalXZ");
-                goalXZConstructor = goalXZ.getConstructor(int.class, int.class);
-            } catch (Throwable t) {
-                goalXZConstructor = null;
-            }
-
-            try {
-                Method getCustomGoal = primary.getClass().getMethod("getCustomGoalProcess");
-                customGoalProcess = getCustomGoal.invoke(primary);
-                Class<?> goalClass = Class.forName("baritone.api.pathing.goals.Goal");
-                customSetGoal = customGoalProcess.getClass().getMethod("setGoal", goalClass);
-                customSetGoal.setAccessible(true);
-            } catch (Throwable t) {
-                customGoalProcess = null;
-                customSetGoal = null;
-            }
-
-            try {
-                Method getPathing = primary.getClass().getMethod("getPathingBehavior");
-                pathingBehavior = getPathing.invoke(primary);
-                cancelEverything = pathingBehavior.getClass().getMethod("cancelEverything");
-                cancelEverything.setAccessible(true);
-            } catch (Throwable t) {
-                pathingBehavior = null;
-                cancelEverything = null;
-            }
-
-            try {
-                Method getSettings = api.getMethod("getSettings");
-                settingsObject = getSettings.invoke(null);
-                if (settingsObject != null) {
-                    Field f = settingsObject.getClass().getField("byLowerName");
-                    f.setAccessible(true);
-                    byLowerNameField = f;
-                }
-            } catch (Throwable t) {
-                settingsObject = null;
-                byLowerNameField = null;
-            }
-
-            available = commandManager != null && executeMethod != null;
-            BaritoneGuiMod.LOG.info("Baritone API bridged successfully. elytra={}",
-                    elytraProcess != null ? "yes" : "no");
+            Method m = owner.getMethod(name, params);
+            m.setAccessible(true);
+            return m;
         } catch (Throwable t) {
-            available = false;
-            BaritoneGuiMod.LOG.warn("Baritone not found / could not be bridged: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static void init() {
+        synchronized (LOCK) {
+            if (initialized) return;
+            long now = System.currentTimeMillis();
+            if (lastAttemptMs != 0 && now - lastAttemptMs < 1000L) return;
+            lastAttemptMs = now;
+            clear();
+            try {
+                Class<?> api = Class.forName("baritone.api.BaritoneAPI");
+                Object provider = api.getMethod("getProvider").invoke(null);
+                Class<?> providerIface = Class.forName("baritone.api.IBaritoneProvider");
+                primary = iface(providerIface, "getPrimaryBaritone").invoke(provider);
+                Class<?> baritoneIface = Class.forName("baritone.api.IBaritone");
+
+                Object cmd = iface(baritoneIface, "getCommandManager").invoke(primary);
+                Class<?> cmdIface = Class.forName("baritone.api.command.manager.ICommandManager");
+                Method exec = iface(cmdIface, "execute", String.class);
+                if (cmd != null && exec != null) {
+                    commandManager = cmd;
+                    executeMethod = exec;
+                }
+
+                try {
+                    Class<?> elytraIface = Class.forName("baritone.api.process.IElytraProcess");
+                    Object elytra = iface(baritoneIface, "getElytraProcess").invoke(primary);
+                    if (elytra != null) {
+                        Class<?> goalClass = Class.forName("baritone.api.pathing.goals.Goal");
+                        Method pathTo = iface(elytraIface, "pathTo", goalClass);
+                        Method loaded = iface(elytraIface, "isLoaded");
+                        Method active = iface(elytraIface, "isActive");
+                        if (active == null) {
+                            active = iface(Class.forName("baritone.api.process.IBaritoneProcess"), "isActive");
+                        }
+                        if (pathTo != null && loaded != null) {
+                            elytraProcess = elytra;
+                            elytraPathToGoal = pathTo;
+                            elytraIsLoaded = loaded;
+                            elytraIsActive = active;
+                            elytraCurrentDestination = iface(elytraIface, "currentDestination");
+                        }
+                    }
+                } catch (Throwable t) {
+                    elytraProcess = null;
+                    BaritoneGuiMod.LOG.warn("Baritone elytra API unavailable: {}", t.toString());
+                }
+
+                try {
+                    Class<?> goalXZ = Class.forName("baritone.api.pathing.goals.GoalXZ");
+                    goalXZConstructor = goalXZ.getConstructor(int.class, int.class);
+                } catch (Throwable t) {
+                    goalXZConstructor = null;
+                }
+
+                try {
+                    Class<?> goalClass = Class.forName("baritone.api.pathing.goals.Goal");
+                    Class<?> customIface = Class.forName("baritone.api.process.ICustomGoalProcess");
+                    Object custom = iface(baritoneIface, "getCustomGoalProcess").invoke(primary);
+                    Method setGoal = iface(customIface, "setGoal", goalClass);
+                    if (custom != null && setGoal != null) {
+                        customGoalProcess = custom;
+                        customSetGoal = setGoal;
+                    }
+                } catch (Throwable t) {
+                    customGoalProcess = null;
+                    customSetGoal = null;
+                }
+
+                try {
+                    Class<?> pathingIface = Class.forName("baritone.api.behavior.IPathingBehavior");
+                    Object pathing = iface(baritoneIface, "getPathingBehavior").invoke(primary);
+                    Method cancel = iface(pathingIface, "cancelEverything");
+                    if (pathing != null && cancel != null) {
+                        pathingBehavior = pathing;
+                        cancelEverything = cancel;
+                    }
+                } catch (Throwable t) {
+                    pathingBehavior = null;
+                    cancelEverything = null;
+                }
+
+                try {
+                    Class<?> settingsClass = Class.forName("baritone.api.Settings");
+                    settingsObject = api.getMethod("getSettings").invoke(null);
+                    if (settingsObject != null) {
+                        for (String fieldName : new String[]{"byLowerName", "byName"}) {
+                            try {
+                                Field f = settingsClass.getDeclaredField(fieldName);
+                                f.setAccessible(true);
+                                if (Map.class.isAssignableFrom(f.getType())) {
+                                    byLowerNameField = f;
+                                    break;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    settingsObject = null;
+                    byLowerNameField = null;
+                }
+
+                available = commandManager != null && executeMethod != null;
+                initialized = available;
+                failure = available ? "" : "command manager unavailable";
+                BaritoneGuiMod.LOG.info("Baritone API bridged: available={} elytra={} settings={}",
+                        available, elytraProcess != null ? "yes" : "no", settingsObject != null ? "yes" : "no");
+            } catch (Throwable t) {
+                clear();
+                available = false;
+                initialized = false;
+                failure = t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage());
+                BaritoneGuiMod.LOG.warn("Baritone not found / could not be bridged: {}", t.toString());
+            }
         }
     }
 
@@ -139,16 +197,21 @@ public final class BaritoneBridge {
         return available;
     }
 
+    /** Last bridge failure reason (empty when connected). */
+    public static String failureReason() {
+        init();
+        return failure;
+    }
+
     /** Execute a Baritone command (without the leading dot). Returns success. */
     public static boolean execute(String command) {
         init();
         if (!available || command == null || command.trim().isEmpty()) return false;
         if (command.startsWith(".")) command = command.substring(1);
         try {
-            if (commandManager == null || executeMethod == null) init();
             if (commandManager == null || executeMethod == null) return false;
             Object result = executeMethod.invoke(commandManager, command);
-            return result instanceof Boolean ? (Boolean) result : true;
+            return !(result instanceof Boolean) || (Boolean) result;
         } catch (Throwable t) {
             BaritoneGuiMod.LOG.error("Failed to execute Baritone command '{}': {}", command, t.toString());
             return false;
@@ -272,7 +335,9 @@ public final class BaritoneBridge {
         Object setting = findSetting(name);
         if (setting == null) return null;
         try {
-            return setting.getClass().getMethod("get").invoke(setting);
+            Method get = setting.getClass().getMethod("get");
+            get.setAccessible(true);
+            return get.invoke(setting);
         } catch (Throwable t) {
             try {
                 Field value = setting.getClass().getField("value");

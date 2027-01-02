@@ -41,7 +41,7 @@ public class HotkeyManager {
         boolean shift = isDown(window, GLFW.GLFW_KEY_LEFT_SHIFT) || isDown(window, GLFW.GLFW_KEY_RIGHT_SHIFT);
 
         for (Hotkey h : hotkeys) {
-            if (!h.enabled || !h.isAssigned()) {
+            if (!h.enabled || !HotkeyRules.isAssigned(h)) {
                 prevPressed.put(h.id, false);
                 continue;
             }

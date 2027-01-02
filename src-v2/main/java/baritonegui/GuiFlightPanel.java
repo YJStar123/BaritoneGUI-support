@@ -1,9 +1,11 @@
 package baritonegui;
 
+import baritonegui.flight.AppearanceUi;
 import baritonegui.flight.FlightFormat;
 import baritonegui.flight.FlightManager;
 import baritonegui.flight.FlightSettings;
 import baritonegui.flight.Theme;
+import baritonegui.flight.UiPrefs;
 import baritonegui.ui.Canvas;
 import baritonegui.ui.Ui;
 import baritonegui.ui.UiAnim;
@@ -13,6 +15,7 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.Click;
+import net.minecraft.client.input.MouseInput;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.world.World;
@@ -24,9 +27,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Nether elytra flight deck: destination and consumption forecast, exploration
- * planner, flight statistics, preferences and HUD layout — all in one animated
- * panel opened with F6.
+ * Elytra flight deck: destination and consumption forecast, exploration planner,
+ * flight statistics, preferences, HUD layout and interface appearance — all in
+ * one animated, resolution-aware panel opened with F6.
  */
 public class GuiFlightPanel extends Screen {
 
@@ -46,14 +49,19 @@ public class GuiFlightPanel extends Screen {
     private boolean closing;
     private int pageDir = 1;
     private long lastFrame;
+    private float layoutZoom;
     private double tabX = -1;
     private String error = "";
     private int mouseX;
     private int mouseY;
+    private boolean draggingAppearance;
 
     private int panelX, panelY, panelW, panelH;
     private int pageX, pageW, pageTop, pageBottom;
     private int leftW, rightX, rightW;
+    // Responsive sub-layouts
+    private int exploreRowTop, exploreStep, exploreInputH;
+    private int appX, appY, appW, appH;
 
     private final Map<String, TextFieldWidget> fields = new HashMap<>();
     private final Map<String, UiAnim> anims = new HashMap<>();
@@ -103,19 +111,35 @@ public class GuiFlightPanel extends Screen {
 
     @Override
     protected void init() {
-        panelW = Math.min(Math.max(360, this.width - 20), 620);
-        panelH = Math.min(Math.max(260, this.height - 20), 420);
-        panelX = (this.width - panelW) / 2;
-        panelY = (this.height - panelH) / 2;
-        pageX = panelX + 18;
-        pageW = panelW - 36;
-        pageTop = panelY + 92;
-        pageBottom = panelY + panelH - 14;
-        leftW = (int) Math.round(pageW * 0.54);
-        rightX = pageX + leftW + 16;
-        rightW = pageW - leftW - 16;
-        openedAt = System.nanoTime();
-        pageChangedAt = openedAt;
+        layoutZoom = UiPrefs.zoomF();
+        int lw = UiPrefs.logicalW(this.width);
+        int lh = UiPrefs.logicalH(this.height);
+        int availW = Math.max(300, lw - 16);
+        int availH = Math.max(200, lh - 16);
+        panelW = Math.min(availW, Math.max(340, (int) Math.round(620 * UiPrefs.size())));
+        panelH = Math.min(availH, Math.max(250, (int) Math.round(420 * UiPrefs.size())));
+        panelX = (lw - panelW) / 2;
+        panelY = (lh - panelH) / 2;
+        pageX = panelX + 16;
+        pageW = panelW - 32;
+        pageTop = panelY + 78;
+        pageBottom = panelY + panelH - 12;
+        leftW = (int) Math.round(pageW * 0.52);
+        rightX = pageX + leftW + 14;
+        rightW = pageW - leftW - 14;
+
+        // Exploration form: rows share the space between the header and the buttons.
+        exploreRowTop = pageTop + 30;
+        int rowsBottom = pageBottom - 34 - 16;
+        exploreStep = Math.max(26, Math.min(44, (rowsBottom - exploreRowTop) / 4));
+        exploreInputH = Math.max(16, Math.min(22, exploreStep - 12));
+
+        // Appearance block on the settings page.
+        appW = Math.min(Math.min(250, Math.max(196, pageW / 2)), Math.max(140, pageW - leftW - 12));
+        appX = pageX + pageW - appW;
+        appY = pageTop;
+        appH = Math.max(96, pageBottom - appY);
+
         rebuildPage();
     }
 
@@ -148,7 +172,7 @@ public class GuiFlightPanel extends Screen {
         TextFieldWidget box = new TextFieldWidget(this.textRenderer, x + 7, y + (h - 8) / 2, w - 14, 10, Text.literal(id));
         box.setDrawsBackground(false);
         box.setEditableColor(Theme.TEXT);
-
+        box.setTextShadow(false);
         box.setMaxLength(maxLen);
         box.setText(initial == null ? "" : initial);
         this.addDrawableChild(box);
@@ -173,46 +197,65 @@ public class GuiFlightPanel extends Screen {
         String x = FlightManager.hasTarget() ? Integer.toString(FlightManager.targetX()) : "";
         String z = FlightManager.hasTarget() ? Integer.toString(FlightManager.targetZ()) : "";
         int colW = (leftW - 8) / 2;
-        field("fx", pageX, pageTop + 14, colW, 24, x, 10);
-        field("fz", pageX + colW + 8, pageTop + 14, leftW - colW - 8, 24, z, 10);
-        field("speed", pageX, pageTop + 64, leftW - 88, 24, formatDouble(s().fireworkSpeed), 8);
+        field("fx", pageX, pageTop + 12, colW, 22, x, 10);
+        field("fz", pageX + colW + 8, pageTop + 12, leftW - colW - 8, 22, z, 10);
+        int speedW = Math.max(60, leftW - 88);
+        field("speed", pageX, pageTop + 56, speedW, 22, formatDouble(s().fireworkSpeed), 8);
+    }
+
+    private int exploreFieldY(int row) {
+        return exploreRowTop + row * exploreStep + 11;
     }
 
     private void buildExploreFields() {
         int colW = (pageW - 10) / 2;
-        int y0 = pageTop + 38;
-        int step = 47;
-        addGridField("centerX", pageX, y0, colW, Integer.toString(s().surveyCenterSet ? s().surveyCenterX : px()));
-        addGridField("centerZ", pageX + colW + 10, y0, colW, Integer.toString(s().surveyCenterSet ? s().surveyCenterZ : pz()));
-        addGridField("radius", pageX, y0 + step, colW, Integer.toString(s().surveyRadius));
-        addGridField("spacing", pageX + colW + 10, y0 + step, colW, Integer.toString(s().surveySpacing));
-        addGridField("limit", pageX, y0 + step * 2, colW, Integer.toString(s().surveyLimit));
-        addGridField("switch", pageX + colW + 10, y0 + step * 2, colW, Integer.toString(s().surveySwitchDistance));
+        addGridField("centerX", pageX, exploreFieldY(0), colW, Integer.toString(s().surveyCenterSet ? s().surveyCenterX : px()));
+        addGridField("centerZ", pageX + colW + 10, exploreFieldY(0), colW, Integer.toString(s().surveyCenterSet ? s().surveyCenterZ : pz()));
+        addGridField("radius", pageX, exploreFieldY(1), colW, Integer.toString(s().surveyRadius));
+        addGridField("spacing", pageX + colW + 10, exploreFieldY(1), colW, Integer.toString(s().surveySpacing));
+        addGridField("limit", pageX, exploreFieldY(2), colW, Integer.toString(s().surveyLimit));
+        addGridField("switch", pageX + colW + 10, exploreFieldY(2), colW, Integer.toString(s().surveySwitchDistance));
         if (s().surveyRandom) {
-            addGridField("minLeg", pageX, y0 + step * 3, colW, Integer.toString(s().surveyMinLeg));
-            addGridField("maxLeg", pageX + colW + 10, y0 + step * 3, colW, Integer.toString(s().surveyMaxLeg));
+            addGridField("minLeg", pageX, exploreFieldY(3), colW, Integer.toString(s().surveyMinLeg));
+            addGridField("maxLeg", pageX + colW + 10, exploreFieldY(3), colW, Integer.toString(s().surveyMaxLeg));
         } else {
-            addGridField("direction", pageX, y0 + step * 3, colW, Integer.toString(s().surveyDirection));
-            // clockwise toggle is drawn as a button row; keep a field-free cell.
+            addGridField("direction", pageX, exploreFieldY(3), colW, Integer.toString(s().surveyDirection));
         }
     }
 
     private void addGridField(String id, int x, int y, int w, String initial) {
-        field(id, x, y + 13, w, 22, initial, 12);
+        field(id, x, y, w, exploreInputH, initial, 12);
     }
 
     private void buildSettingsFields() {
-        int x = rightX;
-        int w = Math.min(120, rightW);
-        field("setSpeed", x, pageTop + 16, w, 22, formatDouble(s().fireworkSpeed), 8);
-        field("setRocket", x, pageTop + 62, w, 22, Integer.toString(s().rocketSlot), 1);
-        field("setFood", x, pageTop + 108, w, 22, Integer.toString(s().foodSlot), 1);
+        int x = pageX;
+        int fw = settingsFieldW();
+        int inputX = x + leftW - fw;
+        int step = settingsStep();
+        field("setSpeed", inputX, pageTop + 2, fw, 22, formatDouble(s().fireworkSpeed), 8);
+        field("setRocket", inputX, pageTop + 2 + step, fw, 22, Integer.toString(s().rocketSlot), 1);
+        field("setFood", inputX, pageTop + 2 + step * 2, fw, 22, Integer.toString(s().foodSlot), 1);
+    }
+
+    private int settingsFieldW() {
+        int leftAvail = appX - 12 - pageX;
+        return Math.max(58, Math.min(96, leftAvail / 3));
+    }
+
+    private int settingsStep() {
+        return Math.max(30, Math.min(42, (pageBottom - pageTop - 40) / 4));
     }
 
     private void buildHudFields() {
-        int w = 96;
-        field("hudX", pageX, pageTop + 104, w, 22, Integer.toString(s().hudOffsetX), 6);
-        field("hudY", pageX + w + 10, pageTop + 104, w, 22, Integer.toString(s().hudOffsetY), 6);
+        int avail = Math.min(leftW, pageW - 130);
+        int w = Math.max(56, (avail - 10) / 2);
+        int ry = hudInputY();
+        field("hudX", pageX, ry, w, 22, Integer.toString(s().hudOffsetX), 6);
+        field("hudY", pageX + w + 10, ry, w, 22, Integer.toString(s().hudOffsetY), 6);
+    }
+
+    private int hudInputY() {
+        return pageTop + 2 + 34 * 2;
     }
 
     private static String formatDouble(double v) {
@@ -248,14 +291,19 @@ public class GuiFlightPanel extends Screen {
             this.client.setScreen(parent);
             return;
         }
-        this.mouseX = mx;
-        this.mouseY = my;
+        if (Math.abs(UiPrefs.zoomF() - layoutZoom) > 0.001f) {
+            init();
+        }
+        this.mouseX = UiPrefs.toLogical(mx);
+        this.mouseY = UiPrefs.toLogical(my);
+        boolean advance = lastFrame == 0 || now - lastFrame > 700_000L;
         double dt = lastFrame == 0 ? 0.016 : Math.min(0.06, (now - lastFrame) / 1e9);
-        lastFrame = now;
+        if (advance) lastFrame = now;
         double open = closing ? 1 - Theme.easeInCubic((now - closingAt) / (double) CLOSE_NS)
                 : Theme.easeOutQuint((now - openedAt) / (double) OPEN_NS);
         Canvas c = new UiCanvas(this.client, g);
-        c.fill(0, 0, c.width(), c.height(), Theme.withAlpha(0xFF07090E, 0.58 * open));
+        c.setZoom(UiPrefs.zoomF());
+        c.fill(0, 0, c.width(), c.height(), Theme.withAlpha(Theme.OVERLAY, 0.58 * open));
 
         int oy = (int) Math.round((1 - open) * 12);
         c.push();
@@ -263,28 +311,29 @@ public class GuiFlightPanel extends Screen {
         Ui.panel(c, panelX, panelY, panelW, panelH, 16);
 
         // Header
-        Ui.roundedGradient(c, panelX + 18, panelY + 16, 26, 26, 8, Theme.ACCENT, Theme.ACCENT_2);
-        c.text("E", panelX + 18 + 13 - c.textWidth("E") / 2, panelY + 16 + 9, Theme.ON_ACCENT);
-        c.text(tr("baritonegui.flight.title", "鞘翅飞行"), panelX + 52, panelY + 15, Theme.TEXT);
+        Ui.roundedGradient(c, panelX + 16, panelY + 14, 26, 26, 8, Theme.ACCENT, Theme.ACCENT_2);
+        c.text("E", panelX + 16 + 13 - c.textWidth("E") / 2, panelY + 14 + 9, Theme.ON_ACCENT);
+        c.text(tr("baritonegui.flight.title", "鞘翅飞行"), panelX + 50, panelY + 13, Theme.TEXT);
         String sub = tr("baritonegui.flight.subtitle", "下界长途飞行 · 探索巡航");
-        c.text(sub, panelX + 52, panelY + 28, Theme.MUTED);
+        c.text(Ui.ellipsize(c, sub, panelW - 120), panelX + 50, panelY + 26, Theme.MUTED);
 
         // Close
-        boolean closeHov = Ui.inside(mx, my, panelX + panelW - 34, panelY + 16, 22, 22);
+        boolean closeHov = Ui.inside(mouseX, mouseY, panelX + panelW - 32, panelY + 14, 22, 22);
         double ch = anim("close").update(closeHov, 18);
-        Ui.rounded(c, panelX + panelW - 34, panelY + 16, 22, 22, 7, Theme.withAlpha(0xFFFFFFFF, 0.05 + 0.08 * ch));
-        c.text("×", panelX + panelW - 34 + 11 - c.textWidth("×") / 2, panelY + 17, Theme.blend(Theme.MUTED, Theme.TEXT, ch));
+        Ui.rounded(c, panelX + panelW - 32, panelY + 14, 22, 22, 7, Theme.withAlpha(Theme.TINT, 0.05 + 0.08 * ch));
+        c.text("×", panelX + panelW - 32 + 11 - c.textWidth("×") / 2, panelY + 15, Theme.blend(Theme.MUTED, Theme.TEXT, ch));
 
         // Tabs
         int tabCount = Page.values().length;
-        int tabW = (pageW - (tabCount - 1) * 6) / tabCount;
-        int tabY = panelY + 52;
-        int tabH = 26;
-        int indicatorTarget = panelX + 18 + page.ordinal() * (tabW + 6);
+        int tabGap = 6;
+        int tabW = (pageW - (tabCount - 1) * tabGap) / tabCount;
+        int tabY = panelY + 46;
+        int tabH = 24;
+        int indicatorTarget = pageX + page.ordinal() * (tabW + tabGap);
         if (tabX < 0) tabX = indicatorTarget;
-        tabX += (indicatorTarget - tabX) * (1 - Math.exp(-dt * 18));
-        Ui.rounded(c, pageX, tabY, pageW, tabH, 9, 0x66101319);
-        Ui.rounded(c, (int) Math.round(tabX), tabY + 1, tabW, tabH - 2, 8, Theme.withAlpha(Theme.ACCENT, 0.90));
+        if (advance) tabX += (indicatorTarget - tabX) * (1 - Math.exp(-dt * 18));
+        Ui.rounded(c, pageX, tabY, pageW, tabH, 8, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
+        Ui.rounded(c, (int) Math.round(tabX), tabY + 1, tabW, tabH - 2, 7, Theme.withAlpha(Theme.ACCENT, 0.90));
         String[] labels = {
                 tr("baritonegui.flight.tab.flight", "飞行"),
                 tr("baritonegui.flight.tab.explore", "探索"),
@@ -294,12 +343,12 @@ public class GuiFlightPanel extends Screen {
         };
         hots.clear();
         for (int i = 0; i < tabCount; i++) {
-            int tx = pageX + i * (tabW + 6);
+            int tx = pageX + i * (tabW + tabGap);
             boolean sel = i == page.ordinal();
-            boolean hov = Ui.inside(mx, my, tx, tabY, tabW, tabH);
+            boolean hov = Ui.inside(mouseX, mouseY, tx, tabY, tabW, tabH);
             double hv = anim("tab" + i).update(hov && !sel, 16);
-            if (!sel && hv > 0.01) Ui.rounded(c, tx, tabY + 1, tabW, tabH - 2, 8, Theme.withAlpha(0xFFFFFFFF, 0.06 * hv));
-            Ui.textCentered(c, labels[i], tx + tabW / 2, tabY + 9, sel ? Theme.ON_ACCENT : Theme.blend(Theme.TEXT_DIM, Theme.TEXT, hv));
+            if (!sel && hv > 0.01) Ui.rounded(c, tx, tabY + 1, tabW, tabH - 2, 7, Theme.withAlpha(Theme.TINT, 0.07 * hv));
+            Ui.textCentered(c, Ui.ellipsize(c, labels[i], tabW - 8), tx + tabW / 2, tabY + 8, sel ? Theme.ON_ACCENT : Theme.blend(Theme.TEXT_DIM, Theme.TEXT, hv));
             final Page target = Page.values()[i];
             hots.add(new Hot(tx, tabY, tabW, tabH, "tab" + i, () -> switchPage(target)));
         }
@@ -310,19 +359,18 @@ public class GuiFlightPanel extends Screen {
         c.push();
         c.translate(slide, 0);
         switch (page) {
-            case FLIGHT -> renderFlight(c, mx, my);
-            case EXPLORE -> renderExplore(c, mx, my);
+            case FLIGHT -> renderFlight(c, mouseX, mouseY);
+            case EXPLORE -> renderExplore(c, mouseX, mouseY);
             case STATS -> renderStats(c);
-            case SETTINGS -> renderSettings(c, mx, my);
-            case HUD -> renderHudPage(c, mx, my);
+            case SETTINGS -> renderSettings(c, mouseX, mouseY);
+            case HUD -> renderHudPage(c, mouseX, mouseY);
         }
-        // Render input widgets inside the page translation; they are positioned in screen space,
-        // so temporarily compensate by rendering after pop instead.
-        c.pop();
+        // Input widgets are drawn inside the translated page so their text moves with
+        // the boxes (previously the text stayed behind while the boxes slid).
         for (TextFieldWidget box : fields.values()) {
-            box.render(g, mx, my, partial);
+            box.render(g, mouseX, mouseY, partial);
         }
-
+        c.pop();
 
         c.pop();
 
@@ -353,7 +401,7 @@ public class GuiFlightPanel extends Screen {
 
     private void drawInput(Canvas c, String id, int x, int y, int w, int h, String label) {
         TextFieldWidget box = fields.get(id);
-        if (label != null) c.text(label, x, y - 11, Theme.MUTED);
+        if (label != null) c.text(Ui.ellipsize(c, label, Math.max(w, 120)), x, y - 10, Theme.MUTED);
         boolean focused = box != null && this.getFocused() == box;
         boolean hov = Ui.inside(mouseX, mouseY, x, y, w, h);
         if (focused) {
@@ -365,8 +413,22 @@ public class GuiFlightPanel extends Screen {
         if (box != null) {
             box.setX(x + 7);
             box.setY(y + (h - 8) / 2);
-            box.setWidth(w - 14);
+            box.setWidth(Math.max(8, w - 14));
         }
+    }
+
+    /** Inline switch with its own hover and state animations (fixes stuck / jumpy toggles). */
+    private void drawToggle(Canvas c, String id, int x, int y, int w, int h, boolean on, Runnable toggle) {
+        boolean hov = Ui.inside(mouseX, mouseY, x, y, w, h);
+        double hv = anim("hov:" + id).update(hov, 16);
+        double tv = anim("on:" + id).update(on, 14);
+        Ui.rounded(c, x, y, w, h, 7, Theme.INPUT);
+        if (hv > 0.02) Ui.rounded(c, x, y, w, h, 7, Theme.withAlpha(Theme.ACCENT, 0.16 * hv));
+        Ui.toggle(c, x + 8, y, w - 16, h, on, tv, hv);
+        hot(x, y, w, h, id, () -> {
+            anim("hov:" + id).press();
+            toggle.run();
+        });
     }
 
     // ---- Flight page ---------------------------------------------------------
@@ -375,31 +437,32 @@ public class GuiFlightPanel extends Screen {
         ClientPlayerEntity player = this.client.player;
         if (player == null) return;
         int colW = (leftW - 8) / 2;
-        drawInput(c, "fx", pageX, pageTop + 14, colW, 24, tr("baritonegui.flight.targetX", "目标 X"));
-        drawInput(c, "fz", pageX + colW + 8, pageTop + 14, leftW - colW - 8, 24, tr("baritonegui.flight.targetZ", "目标 Z"));
-        drawInput(c, "speed", pageX, pageTop + 64, leftW - 88, 24, tr("baritonegui.flight.speed", "烟花消耗速度"));
-        button(c, "saveSpeed", pageX + leftW - 80, pageTop + 64, 80, 24, tr("baritonegui.flight.save", "保存"), Ui.Style.SECONDARY, true, this::applySpeed);
+        drawInput(c, "fx", pageX, pageTop + 12, colW, 22, tr("baritonegui.flight.targetX", "目标 X"));
+        drawInput(c, "fz", pageX + colW + 8, pageTop + 12, leftW - colW - 8, 22, tr("baritonegui.flight.targetZ", "目标 Z"));
+        int speedW = Math.max(60, leftW - 88);
+        drawInput(c, "speed", pageX, pageTop + 56, speedW, 22, tr("baritonegui.flight.speed", "烟花消耗速度"));
+        button(c, "saveSpeed", pageX + leftW - 80, pageTop + 56, 80, 22, tr("baritonegui.flight.save", "保存"), Ui.Style.SECONDARY, true, this::applySpeed);
 
-        int btnY = pageTop + 106;
+        int btnY = pageTop + 92;
         int gap = 8;
-        int wStart = (int) ((leftW - gap * 2) * 0.42);
-        int wPause = (int) ((leftW - gap * 2) * 0.34);
-        int wStop = leftW - gap * 2 - wStart - wPause;
-        button(c, "start", pageX, btnY, wStart, 32, FlightManager.isFlying()
+        int wStart = Math.max(56, (int) ((leftW - gap * 2) * 0.40));
+        int wPause = Math.max(48, (int) ((leftW - gap * 2) * 0.32));
+        int wStop = Math.max(40, leftW - gap * 2 - wStart - wPause);
+        button(c, "start", pageX, btnY, wStart, 30, FlightManager.isFlying()
                 ? tr("baritonegui.flight.retarget", "更新目标") : tr("baritonegui.flight.start", "开始飞行"), Ui.Style.PRIMARY, true, this::startFlight);
         boolean flying = FlightManager.isFlying();
-        button(c, "pause", pageX + wStart + gap, btnY, wPause, 32,
+        button(c, "pause", pageX + wStart + gap, btnY, wPause, 30,
                 FlightManager.isPaused() ? tr("baritonegui.flight.resume", "恢复飞行") : tr("baritonegui.flight.pause", "暂停接管"),
                 Ui.Style.SECONDARY, flying, this::togglePause);
-        button(c, "stop", pageX + wStart + wPause + gap * 2, btnY, wStop, 32, tr("baritonegui.flight.stop", "停止"), Ui.Style.DANGER, true, () -> {
+        button(c, "stop", pageX + wStart + wPause + gap * 2, btnY, wStop, 30, tr("baritonegui.flight.stop", "停止"), Ui.Style.DANGER, true, () -> {
             if (FlightManager.isSurveyActive()) FlightManager.stopSurvey(); else FlightManager.stopFlight();
         });
 
         // Forecast card
         int cardY = pageTop;
-        int cardH = 158;
+        int cardH = Math.max(96, Math.min(150, pageBottom - pageTop));
         Ui.rounded(c, rightX, cardY, rightW, cardH, 12, Theme.withAlpha(Theme.CARD, 0.92));
-        c.text(tr("baritonegui.flight.forecast", "预计用时"), rightX + 14, cardY + 12, Theme.MUTED);
+        c.text(tr("baritonegui.flight.forecast", "预计用时"), rightX + 12, cardY + 10, Theme.MUTED);
 
         double remaining = FlightManager.hasTarget() ? Math.hypot((double) FlightManager.targetX() - player.getX(), (double) FlightManager.targetZ() - player.getZ())
                 : Math.hypot((double) parseInt("fx", Integer.MIN_VALUE) - player.getX(), (double) parseInt("fz", Integer.MIN_VALUE) - player.getZ());
@@ -413,65 +476,73 @@ public class GuiFlightPanel extends Screen {
             long eta = FlightManager.displayedSeconds(remaining);
             etaText = eta >= 0 ? FlightFormat.duration(eta, false) : tr("baritonegui.flight.noData", "飞行数据不足");
         }
-        c.text(etaText, rightX + 14, cardY + 26, Theme.TEXT);
+        c.text(Ui.ellipsize(c, etaText, rightW - 90), rightX + 12, cardY + 24, Theme.TEXT);
         if (remaining >= 0) {
             String dist = FlightFormat.distance(remaining, s().useTenThousands, false);
-            Ui.textRight(c, dist, rightX + rightW - 14, cardY + 26, Theme.ACCENT_2);
+            Ui.textRight(c, dist, rightX + rightW - 12, cardY + 24, Theme.ACCENT_2);
         }
 
         FlightManager.Forecast forecast = remaining >= 0 ? FlightManager.estimate(remaining) : null;
-        int rowY = cardY + 52;
-        c.fill(rightX + 14, rowY - 8, rightX + rightW - 14, rowY - 7, Theme.BORDER_SOFT);
+        int rowY = cardY + 46;
+        c.fill(rightX + 12, rowY - 6, rightX + rightW - 12, rowY - 5, Theme.BORDER_SOFT);
+        int statStep = cardH < 130 ? 16 : 18;
         drawStatRow(c, rightX, rightW, rowY,
                 tr("baritonegui.flight.rockets", "预计烟花"),
                 forecast == null ? tr("baritonegui.flight.noData", "飞行数据不足") : FlightFormat.rockets(forecast.rockets(), false));
-        drawStatRow(c, rightX, rightW, rowY + 18,
+        drawStatRow(c, rightX, rightW, rowY + statStep,
                 tr("baritonegui.flight.wear", "预计鞘翅损耗"),
                 forecast == null ? tr("baritonegui.flight.noData", "飞行数据不足") : FlightFormat.elytras(forecast.durability(), 432, false));
 
         if (flying || FlightManager.isSurveyActive()) {
-            c.fill(rightX + 14, rowY + 38, rightX + rightW - 14, rowY + 39, Theme.BORDER_SOFT);
-            drawStatRow(c, rightX, rightW, rowY + 46,
+            int sepY = rowY + statStep * 2 + 3;
+            c.fill(rightX + 12, sepY, rightX + rightW - 12, sepY + 1, Theme.BORDER_SOFT);
+            drawStatRow(c, rightX, rightW, sepY + 6,
                     tr("baritonegui.flight.used", "本趟已用烟花"), FlightManager.trackedRockets() + " " + tr("baritonegui.unit.rockets", "发"));
-            drawStatRow(c, rightX, rightW, rowY + 64,
-                    tr("baritonegui.flight.flown", "已飞距离"), FlightFormat.compactDistance(FlightManager.trackedDistance(), s().useTenThousands, false));
+            if (sepY + 6 + statStep < cardY + cardH - 4) {
+                drawStatRow(c, rightX, rightW, sepY + 6 + statStep,
+                        tr("baritonegui.flight.flown", "已飞距离"), FlightFormat.compactDistance(FlightManager.trackedDistance(), s().useTenThousands, false));
+            }
         } else {
-            drawStatRow(c, rightX, rightW, rowY + 42, tr("baritonegui.flight.mode", "当前状态"),
+            drawStatRow(c, rightX, rightW, rowY + statStep * 2 + 6, tr("baritonegui.flight.mode", "当前状态"),
                     FlightManager.hasTarget() ? tr("baritonegui.flight.standby", "待起飞") : tr("baritonegui.flight.idle", "空闲"));
         }
 
-        // Survey status under the card
+        // Status / hint under the action buttons
+        int hintY = btnY + 38;
+        boolean showHint = hintY + 8 <= pageBottom;
         if (FlightManager.isSurveyActive()) {
             String st = tr1("baritonegui.flight.surveyRunning", "探索进行中 · 已完成 %s 个航点", FlightManager.surveyReached());
-            c.text(Ui.ellipsize(c, st, leftW), pageX, btnY + 44, Theme.SUCCESS);
+            if (showHint) c.text(Ui.ellipsize(c, st, leftW), pageX, hintY, Theme.SUCCESS);
         } else if (!error.isEmpty()) {
-            c.text(Ui.ellipsize(c, error, leftW), pageX, btnY + 44, Theme.DANGER);
-        } else {
-            String hint = tr("baritonegui.flight.hint", "进入下界、装备鞘翅并携带烟花后开始；U 键可随时暂停接管。");
-            c.text(Ui.ellipsize(c, hint, leftW), pageX, btnY + 44, Theme.FAINT);
+            if (showHint) c.text(Ui.ellipsize(c, error, Math.max(leftW, pageW - 130)), pageX, hintY, Theme.DANGER);
+        } else if (showHint) {
+            String keyName = KeyLabel.of(BaritoneGuiMod.pauseKey, "U");
+            String hint = tr1("baritonegui.flight.hint", "进入下界、装备鞘翅并携带烟花后开始；%s 键可随时暂停接管。", keyName);
+            c.text(Ui.ellipsize(c, hint, pageW), pageX, hintY, Theme.FAINT);
         }
     }
 
     private void drawStatRow(Canvas c, int x, int w, int y, String label, String value) {
-        c.text(label, x + 14, y, Theme.MUTED);
-        Ui.textRight(c, value, x + w - 14, y, Theme.TEXT);
+        int vw = c.textWidth(value);
+        c.text(Ui.ellipsize(c, label, Math.max(20, w - 36 - vw)), x + 12, y, Theme.MUTED);
+        Ui.textRight(c, value, x + w - 12, y, Theme.TEXT);
     }
 
     // ---- Explore page --------------------------------------------------------
 
     private void renderExplore(Canvas c, int mx, int my) {
-        int segW = 104;
-        button(c, "modeRandom", pageX, pageTop, segW, 24, tr("baritonegui.explore.random", "随机探索"),
-                Ui.Style.PRIMARY, true, () -> setSurveyMode(true));
-        button(c, "modeSpiral", pageX + segW + 6, pageTop, segW, 24, tr("baritonegui.explore.spiral", "螺旋扫图"),
-                Ui.Style.PRIMARY, true, () -> setSurveyMode(false));
+        int segW = Math.min(104, (pageW - 160) / 2);
+        segW = Math.max(72, segW);
+        button(c, "modeRandom", pageX, pageTop, segW, 22, tr("baritonegui.explore.random", "随机探索"),
+                Ui.Style.PRIMARY, s().surveyRandom, () -> setSurveyMode(true));
+        button(c, "modeSpiral", pageX + segW + 6, pageTop, segW, 22, tr("baritonegui.explore.spiral", "螺旋扫图"),
+                Ui.Style.PRIMARY, !s().surveyRandom, () -> setSurveyMode(false));
         // Paint selected-state overlay indicators
-        if (s().surveyRandom) Ui.rounded(c, pageX + segW + 6, pageTop, segW, 24, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
-        else Ui.rounded(c, pageX, pageTop, segW, 24, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
-        // re-draw labels above overlay
-        Ui.textCentered(c, tr("baritonegui.explore.random", "随机探索"), pageX + segW / 2, pageTop + 8, s().surveyRandom ? Theme.ON_ACCENT : Theme.TEXT_DIM);
-        Ui.textCentered(c, tr("baritonegui.explore.spiral", "螺旋扫图"), pageX + segW + 6 + segW / 2, pageTop + 8, s().surveyRandom ? Theme.TEXT_DIM : Theme.ON_ACCENT);
-        button(c, "locate", pageX + pageW - 132, pageTop, 132, 24, tr("baritonegui.explore.useHere", "中心设为当前位置"), Ui.Style.SECONDARY, true, () -> {
+        if (s().surveyRandom) Ui.rounded(c, pageX + segW + 6, pageTop, segW, 22, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
+        else Ui.rounded(c, pageX, pageTop, segW, 22, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
+        Ui.textCentered(c, Ui.ellipsize(c, tr("baritonegui.explore.random", "随机探索"), segW - 6), pageX + segW / 2, pageTop + 7, s().surveyRandom ? Theme.ON_ACCENT : Theme.TEXT_DIM);
+        Ui.textCentered(c, Ui.ellipsize(c, tr("baritonegui.explore.spiral", "螺旋扫图"), segW - 6), pageX + segW + 6 + segW / 2, pageTop + 7, s().surveyRandom ? Theme.TEXT_DIM : Theme.ON_ACCENT);
+        button(c, "locate", pageX + pageW - 128, pageTop, 128, 22, tr("baritonegui.explore.useHere", "中心设为当前位置"), Ui.Style.SECONDARY, true, () -> {
             s().surveyCenterX = px();
             s().surveyCenterZ = pz();
             s().surveyCenterSet = true;
@@ -481,49 +552,49 @@ public class GuiFlightPanel extends Screen {
         });
 
         int colW = (pageW - 10) / 2;
-        int y0 = pageTop + 38;
-        int step = 47;
-        drawInput(c, "centerX", pageX, y0 + 13, colW, 22, tr("baritonegui.explore.centerX", "中心 X"));
-        drawInput(c, "centerZ", pageX + colW + 10, y0 + 13, colW, 22, tr("baritonegui.explore.centerZ", "中心 Z"));
-        drawInput(c, "radius", pageX, y0 + step + 13, colW, 22, tr("baritonegui.explore.radius", "范围半径"));
-        drawInput(c, "spacing", pageX + colW + 10, y0 + step + 13, colW, 22, tr("baritonegui.explore.spacing", "候选点间距"));
-        drawInput(c, "limit", pageX, y0 + step * 2 + 13, colW, 22, tr("baritonegui.explore.limit", "目标数量上限 (0=不限)"));
-        drawInput(c, "switch", pageX + colW + 10, y0 + step * 2 + 13, colW, 22, tr("baritonegui.explore.switch", "换点距离"));
+        int ih = exploreInputH;
+        drawInput(c, "centerX", pageX, exploreFieldY(0), colW, ih, tr("baritonegui.explore.centerX", "中心 X"));
+        drawInput(c, "centerZ", pageX + colW + 10, exploreFieldY(0), colW, ih, tr("baritonegui.explore.centerZ", "中心 Z"));
+        drawInput(c, "radius", pageX, exploreFieldY(1), colW, ih, tr("baritonegui.explore.radius", "范围半径"));
+        drawInput(c, "spacing", pageX + colW + 10, exploreFieldY(1), colW, ih, tr("baritonegui.explore.spacing", "候选点间距"));
+        drawInput(c, "limit", pageX, exploreFieldY(2), colW, ih, tr("baritonegui.explore.limit", "目标数量上限 (0=不限)"));
+        drawInput(c, "switch", pageX + colW + 10, exploreFieldY(2), colW, ih, tr("baritonegui.explore.switch", "换点距离"));
         if (s().surveyRandom) {
-            drawInput(c, "minLeg", pageX, y0 + step * 3 + 13, colW, 22, tr("baritonegui.explore.minLeg", "最短航段"));
-            drawInput(c, "maxLeg", pageX + colW + 10, y0 + step * 3 + 13, colW, 22, tr("baritonegui.explore.maxLeg", "最长航段"));
+            drawInput(c, "minLeg", pageX, exploreFieldY(3), colW, ih, tr("baritonegui.explore.minLeg", "最短航段"));
+            drawInput(c, "maxLeg", pageX + colW + 10, exploreFieldY(3), colW, ih, tr("baritonegui.explore.maxLeg", "最长航段"));
         } else {
-            drawInput(c, "direction", pageX, y0 + step * 3 + 13, colW, 22, tr("baritonegui.explore.direction", "起始方向 (0-3)"));
+            drawInput(c, "direction", pageX, exploreFieldY(3), colW, ih, tr("baritonegui.explore.direction", "起始方向 (0-3)"));
             int tx = pageX + colW + 10;
-            int ty = y0 + step * 3 + 13;
-            boolean cw = s().surveyClockwise;
-            double hv = anim("cw").update(Ui.inside(mx, my, tx, ty, colW, 22), 16);
-            Ui.rounded(c, tx, ty, colW, 22, 7, Theme.INPUT);
-            Ui.toggle(c, tx + 8, ty + 3, 60, 16, cw, anim("cw").value(), hv);
-            c.text(tr("baritonegui.explore.clockwise", "顺时针"), tx + 68, ty + 7, Theme.TEXT_DIM);
-            hot(tx, ty, colW, 22, "cw", () -> {
+            int ty = exploreFieldY(3);
+            drawToggle(c, "cw", tx, ty, colW, ih, s().surveyClockwise, () -> {
                 s().surveyClockwise = !s().surveyClockwise;
                 s().save();
                 error = "";
             });
+            c.text(tr("baritonegui.explore.clockwise", "顺时针"), tx + 62, ty + (ih - 8) / 2, Theme.TEXT_DIM);
         }
 
-        int statusY = y0 + step * 4 + 2;
+        int statusY = Math.min(pageBottom - 36, exploreFieldY(3) + ih + 5);
         String status = FlightManager.isSurveyActive()
                 ? tr2("baritonegui.explore.statusActive", "探索中 · 已完成 %s · 已记录 %s 个区域", FlightManager.surveyReached(), FlightManager.surveyVisited())
                 : tr2("baritonegui.explore.statusIdle", "候选航点 %s 个 · 已记录 %s 个区域", FlightManager.surveyCandidates(), FlightManager.surveyVisited());
         c.text(Ui.ellipsize(c, status, pageW), pageX, statusY, FlightManager.isSurveyActive() ? Theme.SUCCESS : Theme.MUTED);
 
-        int btnY = pageBottom - 32;
-        button(c, "surveyStart", pageX, btnY, 132, 30, tr("baritonegui.explore.start", "开始探索"), Ui.Style.PRIMARY, !FlightManager.isSurveyActive(), this::startSurvey);
-        button(c, "surveyStop", pageX + 142, btnY, 132, 30, tr("baritonegui.explore.stop", "结束并接管"), Ui.Style.DANGER, FlightManager.isSurveyActive(), () -> {
+        int btnY = pageBottom - 28;
+        int bw = Math.min(126, Math.max(88, (pageW - 160) / 2));
+        button(c, "surveyStart", pageX, btnY, bw, 28, tr("baritonegui.explore.start", "开始探索"), Ui.Style.PRIMARY, !FlightManager.isSurveyActive(), this::startSurvey);
+        button(c, "surveyStop", pageX + bw + 8, btnY, bw, 28, tr("baritonegui.explore.stop", "结束并接管"), Ui.Style.DANGER, FlightManager.isSurveyActive(), () -> {
             FlightManager.stopSurvey();
             error = "";
         });
-        if (!error.isEmpty()) {
-            c.text(Ui.ellipsize(c, error, pageW - 290), pageX + 286, btnY + 11, Theme.DANGER);
-        } else {
-            c.text(Ui.ellipsize(c, tr("baritonegui.explore.hint", "探索记录按世界与玩家保存"), pageW - 290), pageX + 286, btnY + 11, Theme.FAINT);
+        int tx = pageX + bw * 2 + 20;
+        int avail = pageX + pageW - tx;
+        if (avail > 60) {
+            if (!error.isEmpty()) {
+                c.text(Ui.ellipsize(c, error, avail), tx, btnY + 10, Theme.DANGER);
+            } else {
+                c.text(Ui.ellipsize(c, tr("baritonegui.explore.hint", "探索支持主世界、下界与末地等所有维度"), avail), tx, btnY + 10, Theme.FAINT);
+            }
         }
     }
 
@@ -539,11 +610,11 @@ public class GuiFlightPanel extends Screen {
 
     private void renderStats(Canvas c) {
         var p = FlightManager.profile();
-        int y = pageTop + 6;
-        int step = 25;
+        int y = pageTop + 4;
+        int step = Math.max(19, Math.min(24, (pageBottom - pageTop - 26) / 6));
         // Left column: lifetime
         c.text(tr("baritonegui.stats.lifetime", "累计数据"), pageX, y, Theme.ACCENT);
-        y += 22;
+        y += 20;
         statRow(c, pageX, leftW, y, tr("baritonegui.stats.totalDistance", "累计飞行"), FlightFormat.distance(p.blocks(), s().useTenThousands, false));
         statRow(c, pageX, leftW, y + step, tr("baritonegui.stats.avgSpeed", "平均速度"), FlightFormat.distance(p.blocksPerMinute(), s().useTenThousands, false) + tr("baritonegui.stats.perMinute", "/分钟"));
         statRow(c, pageX, leftW, y + step * 2, tr("baritonegui.stats.trips", "完成航次"), Integer.toString(p.trips()));
@@ -560,121 +631,131 @@ public class GuiFlightPanel extends Screen {
         statRow(c, pageX, leftW, y + step * 5, tr("baritonegui.stats.lifespan", "鞘翅预计寿命"), life);
 
         // Right column: current trip
-        int ry = pageTop + 6;
+        int ry = pageTop + 4;
         c.text(tr("baritonegui.stats.current", "本次飞行"), rightX, ry, Theme.ACCENT_2);
         statRow(c, rightX, rightW, ry + 22, tr("baritonegui.stats.flown", "已飞距离"), FlightFormat.compactDistance(FlightManager.trackedDistance(), s().useTenThousands, false));
         statRow(c, rightX, rightW, ry + 22 + step, tr("baritonegui.stats.usedRockets", "已用烟花"), Long.toString(FlightManager.trackedRockets()));
         statRow(c, rightX, rightW, ry + 22 + step * 2, tr("baritonegui.stats.usedWear", "鞘翅耐久损耗"), Integer.toString(FlightManager.trackedDurability()));
         statRow(c, rightX, rightW, ry + 22 + step * 3, tr("baritonegui.stats.speed", "当前速度"), FlightFormat.distance(FlightManager.trackedSpeed(), s().useTenThousands, false) + tr("baritonegui.stats.perMinute", "/分钟"));
         if (!FlightManager.isFlying() && p.trips() == 0) {
-            c.text(Ui.ellipsize(c, tr("baritonegui.stats.empty", "完成一次 128 格以上的飞行后即可生成消耗估算"), rightW), rightX, ry + 22 + step * 4 + 12, Theme.MUTED);
+            int ey = ry + 22 + step * 4 + 10;
+            if (ey + 8 < pageBottom) {
+                c.text(Ui.ellipsize(c, tr("baritonegui.stats.empty", "完成一次 128 格以上的飞行后即可生成消耗估算"), rightW), rightX, ey, Theme.MUTED);
+            }
         }
     }
 
     private void statRow(Canvas c, int x, int w, int y, String label, String value) {
-        c.text(label, x, y, Theme.MUTED);
+        int vw = c.textWidth(value);
+        c.text(Ui.ellipsize(c, label, Math.max(16, w - 8 - vw)), x, y, Theme.MUTED);
         Ui.textRight(c, value, x + w, y, Theme.TEXT);
     }
 
     // ---- Settings page -------------------------------------------------------
 
     private void renderSettings(Canvas c, int mx, int my) {
-        int labelX = pageX;
-        int rowH = 46;
-        int y = pageTop + 16;
-        c.text(tr("baritonegui.settings.speedDesc", "烟花消耗速度（传给 Baritone 的 elytraFireworkSpeed）"), pageX, y - 14, Theme.MUTED);
-        drawInput(c, "setSpeed", rightX, y, 110, 22, null);
+        int rowH = settingsStep();
+        int y = pageTop + 2;
+        int fw = settingsFieldW();
+        int inputX = pageX + leftW - fw;
+        int labelW = Math.max(40, leftW - fw - 8);
+        c.text(Ui.ellipsize(c, tr("baritonegui.settings.speedDesc", "烟花消耗速度"), labelW), pageX, y + 7, Theme.TEXT_DIM);
+        drawInput(c, "setSpeed", inputX, y, fw, 22, null);
         y += rowH;
-        c.text(tr("baritonegui.settings.rocketSlot", "烟花所在快捷栏槽位 (1-9)"), labelX, y + 4, Theme.TEXT_DIM);
-        drawInput(c, "setRocket", rightX, y, 110, 22, null);
+        c.text(Ui.ellipsize(c, tr("baritonegui.settings.rocketSlot", "烟花所在快捷栏槽位 (1-9)"), labelW), pageX, y + 7, Theme.TEXT_DIM);
+        drawInput(c, "setRocket", inputX, y, fw, 22, null);
         y += rowH;
-        c.text(tr("baritonegui.settings.foodSlot", "食物所在快捷栏槽位 (1-9)"), labelX, y + 4, Theme.TEXT_DIM);
-        drawInput(c, "setFood", rightX, y, 110, 22, null);
-        y += rowH + 2;
-        boolean refill = s().refillHotbar;
-        double hv = anim("refill").update(Ui.inside(mx, my, rightX, y, 110, 22), 16);
-        Ui.rounded(c, rightX, y, 110, 22, 7, Theme.INPUT);
-        Ui.toggle(c, rightX + 8, y + 3, 60, 16, refill, anim("refill").value(), hv);
-        c.text(tr("baritonegui.settings.refill", "背包自动补给"), labelX, y + 7, Theme.TEXT_DIM);
-        hot(rightX, y, 110, 22, "refill", () -> {
+        c.text(Ui.ellipsize(c, tr("baritonegui.settings.foodSlot", "食物所在快捷栏槽位 (1-9)"), labelW), pageX, y + 7, Theme.TEXT_DIM);
+        drawInput(c, "setFood", inputX, y, fw, 22, null);
+        y += rowH;
+        c.text(Ui.ellipsize(c, tr("baritonegui.settings.refill", "背包自动补给"), labelW), pageX, y + 7, Theme.TEXT_DIM);
+        drawToggle(c, "refill", inputX, y, fw, 22, s().refillHotbar, () -> {
             s().refillHotbar = !s().refillHotbar;
             s().save();
         });
-        y += rowH + 8;
-        button(c, "saveSettings", pageX, y, 120, 28, tr("baritonegui.button.save", "保存"), Ui.Style.PRIMARY, true, this::applySettings);
-        if (!error.isEmpty()) c.text(Ui.ellipsize(c, error, pageW - 140), pageX + 134, y + 10, Theme.DANGER);
-        else c.text(tr("baritonegui.settings.hint", "其它鞘翅参数可在主面板的「鞘翅」分类中调整"), pageX + 134, y + 10, Theme.FAINT);
+        y += rowH;
+
+        button(c, "saveSettings", pageX, pageBottom - 28, 110, 26, tr("baritonegui.button.save", "保存"), Ui.Style.PRIMARY, true, this::applySettings);
+        int msgX = pageX + 118;
+        int msgW = appX - 12 - msgX;
+        if (msgW > 40) {
+            if (!error.isEmpty()) c.text(Ui.ellipsize(c, error, msgW), msgX, pageBottom - 19, Theme.DANGER);
+            else c.text(Ui.ellipsize(c, tr("baritonegui.settings.hint", "鞘翅参数可在主面板「鞘翅」分类调整"), msgW), msgX, pageBottom - 19, Theme.FAINT);
+        }
+
+        // Interface appearance block (shared with the main GUI settings screen)
+        AppearanceUi.draw(c, appX, appY, appW, appH, mx, my);
     }
 
     // ---- HUD page ------------------------------------------------------------
 
     private void renderHudPage(Canvas c, int mx, int my) {
-        int y = pageTop + 12;
-        c.text(tr("baritonegui.hud.show", "显示飞行 HUD"), pageX, y + 4, Theme.TEXT_DIM);
-        boolean on = s().hud;
-        double hv = anim("hudShow").update(Ui.inside(mx, my, pageX + 150, y, 70, 22), 16);
-        Ui.rounded(c, pageX + 150, y, 70, 22, 7, Theme.INPUT);
-        Ui.toggle(c, pageX + 158, y + 3, 56, 16, on, anim("hudShow").value(), hv);
-        hot(pageX + 150, y, 70, 22, "hudShow", () -> {
+        int y = pageTop + 2;
+        c.text(Ui.ellipsize(c, tr("baritonegui.hud.show", "显示飞行 HUD"), Math.max(40, leftW - 76)), pageX, y + 7, Theme.TEXT_DIM);
+        drawToggle(c, "hudShow", pageX + leftW - 68, y, 68, 22, s().hud, () -> {
             s().hud = !s().hud;
             s().save();
         });
-        y += 40;
-        c.text(tr("baritonegui.hud.unit", "距离单位"), pageX, y + 4, Theme.TEXT_DIM);
-        int sx = pageX + 150;
-        button(c, "unit10k", sx, y, 52, 22, tr("baritonegui.hud.unit10k", "万格"), Ui.Style.SOFT, true, () -> {
+        y += 34;
+        c.text(tr("baritonegui.hud.unit", "距离单位"), pageX, y + 7, Theme.TEXT_DIM);
+        int unitW = 46;
+        int ux = pageX + leftW - unitW * 2 - 4;
+        button(c, "unit10k", ux, y, unitW, 22, tr("baritonegui.hud.unit10k", "万格"), Ui.Style.PRIMARY, s().useTenThousands, () -> {
             s().useTenThousands = true;
             s().save();
         });
-        button(c, "unit1k", sx + 56, y, 52, 22, tr("baritonegui.hud.unit1k", "千格"), Ui.Style.SOFT, true, () -> {
+        button(c, "unit1k", ux + unitW + 4, y, unitW, 22, tr("baritonegui.hud.unit1k", "千格"), Ui.Style.PRIMARY, !s().useTenThousands, () -> {
             s().useTenThousands = false;
             s().save();
         });
-        if (s().useTenThousands) Ui.rounded(c, sx + 56, y, 52, 22, 10, Theme.withAlpha(Theme.PANEL_SOLID, 0.5));
-        else Ui.rounded(c, sx, y, 52, 22, 10, Theme.withAlpha(Theme.PANEL_SOLID, 0.5));
-        Ui.textCentered(c, tr("baritonegui.hud.unit10k", "万格"), sx + 26, y + 7, s().useTenThousands ? Theme.ON_ACCENT : Theme.TEXT_DIM);
-        Ui.textCentered(c, tr("baritonegui.hud.unit1k", "千格"), sx + 56 + 26, y + 7, s().useTenThousands ? Theme.TEXT_DIM : Theme.ON_ACCENT);
+        if (s().useTenThousands) Ui.rounded(c, ux + unitW + 4, y, unitW, 22, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
+        else Ui.rounded(c, ux, y, unitW, 22, 9, Theme.withAlpha(Theme.PANEL_SOLID, 0.55));
+        Ui.textCentered(c, tr("baritonegui.hud.unit10k", "万格"), ux + unitW / 2, y + 7, s().useTenThousands ? Theme.ON_ACCENT : Theme.TEXT_DIM);
+        Ui.textCentered(c, tr("baritonegui.hud.unit1k", "千格"), ux + unitW + 4 + unitW / 2, y + 7, s().useTenThousands ? Theme.TEXT_DIM : Theme.ON_ACCENT);
 
-        y += 40;
-        drawInput(c, "hudX", pageX, y, 96, 22, tr("baritonegui.hud.offsetX", "水平偏移"));
-        drawInput(c, "hudY", pageX + 106, y, 96, 22, tr("baritonegui.hud.offsetY", "垂直偏移"));
+        y += 34;
+        int avail = Math.min(leftW, pageW - 130);
+        int fw = Math.max(56, (avail - 10) / 2);
+        drawInput(c, "hudX", pageX, y, fw, 22, tr("baritonegui.hud.offsetX", "水平偏移"));
+        drawInput(c, "hudY", pageX + fw + 10, y, fw, 22, tr("baritonegui.hud.offsetY", "垂直偏移"));
 
         // Anchor selector 3x3
         int gx = rightX;
-        int gy = pageTop + 12;
-        int cell = 34;
+        int gy = pageTop + 2;
+        int cell = 30;
         int gap = 4;
-        c.text(tr("baritonegui.hud.anchor", "HUD 位置"), gx, gy - 2, Theme.MUTED);
-        gy += 12;
+        c.text(tr("baritonegui.hud.anchor", "HUD 位置"), gx, gy, Theme.MUTED);
+        gy += 14;
         for (int i = 0; i < 9; i++) {
             int cx = gx + (i % 3) * (cell + gap);
             int cy = gy + (i / 3) * (cell + gap);
             boolean sel = s().hudAnchor == i;
             boolean hov = Ui.inside(mx, my, cx, cy, cell, cell);
             Ui.rounded(c, cx, cy, cell, cell, 6, sel ? Theme.ACCENT : (hov ? Theme.CARD_HOVER : Theme.INPUT));
-            Ui.rounded(c, cx + 12, cy + 12, 10, 10, 3, sel ? Theme.ON_ACCENT : Theme.MUTED);
+            Ui.rounded(c, cx + cell / 2 - 4, cy + cell / 2 - 4, 8, 8, 3, sel ? Theme.ON_ACCENT : Theme.MUTED);
             final int anchor = i;
             hot(cx, cy, cell, cell, "anchor" + i, () -> {
                 s().hudAnchor = anchor;
                 s().save();
             });
         }
-        // Preview box
-        int py = gy + 3 * (cell + gap) + 8;
-        int ph = Math.max(24, pageBottom - py - 26);
-        Ui.rounded(c, gx, py, rightW, ph, 8, Theme.withAlpha(Theme.CARD, 0.8));
-        if (ph > 24) {
-            int pillW = 92;
+        // Preview box (kept above the save button)
+        int saveY = pageBottom - 26;
+        int py = gy + 3 * (cell + gap) + 6;
+        int ph = Math.max(22, saveY - py - 8);
+        Ui.rounded(c, gx, py, rightW, ph, 8, Theme.withAlpha(Theme.CARD, 0.85));
+        if (ph > 20) {
+            int pillW = Math.min(rightW - 12, 92);
             int pillH = 12;
             int anchor = s().hudAnchor;
             int pxx = gx + switch (anchor % 3) { case 0 -> 6; case 2 -> rightW - pillW - 6; default -> (rightW - pillW) / 2; };
-            int pyy = py + switch (anchor / 3) { case 0 -> 6; case 2 -> ph - pillH - 6; default -> (ph - pillH) / 2; };
+            int pyy = py + switch (anchor / 3) { case 0 -> 5; case 2 -> Math.max(4, ph - pillH - 5); default -> (ph - pillH) / 2; };
             Ui.rounded(c, pxx, pyy, pillW, pillH, 5, Theme.withAlpha(Theme.PANEL_SOLID, 0.9));
             Ui.rounded(c, pxx + 4, pyy + 4, 4, 4, 2, Theme.SUCCESS);
-            c.text("12m · 5.3k", pxx + 11, pyy + 2, Theme.TEXT);
+            c.text(Ui.ellipsize(c, "12m · 5.3k", pillW - 14), pxx + 11, pyy + 2, Theme.TEXT);
         }
-        button(c, "saveHud", pageX, pageBottom - 28, 120, 26, tr("baritonegui.button.save", "保存"), Ui.Style.PRIMARY, true, this::applyHud);
-        if (!error.isEmpty()) c.text(Ui.ellipsize(c, error, leftW - 130), pageX + 134, pageBottom - 20, Theme.DANGER);
+        button(c, "saveHud", pageX, saveY, 110, 26, tr("baritonegui.button.save", "保存"), Ui.Style.PRIMARY, true, this::applyHud);
+        if (!error.isEmpty()) c.text(Ui.ellipsize(c, error, Math.max(40, pageX + leftW - 120)), pageX + 118, saveY + 9, Theme.DANGER);
     }
 
     // ---- Actions -------------------------------------------------------------
@@ -705,7 +786,6 @@ public class GuiFlightPanel extends Screen {
             error = tr("baritonegui.flight.invalidTarget", "X 和 Z 必须是整数");
             return;
         }
-        // Also persist the speed draft before launching.
         try {
             double v = Double.parseDouble(value("speed"));
             if (Double.isFinite(v) && v >= 0) {
@@ -824,19 +904,50 @@ public class GuiFlightPanel extends Screen {
 
     // ---- Input ---------------------------------------------------------------
 
+    private boolean appearanceClick(int lmx, int lmy) {
+        return page == Page.SETTINGS && AppearanceUi.click(appX, appY, appW, appH, lmx, lmy);
+    }
+
     @Override
     public boolean mouseClicked(Click event, boolean doubleClick) {
         if (closing) return true;
         if (event.button() == Keys.MOUSE_BUTTON_LEFT) {
+            int lmx = UiPrefs.toLogical(event.x());
+            int lmy = UiPrefs.toLogical(event.y());
+            if (appearanceClick(lmx, lmy)) {
+                draggingAppearance = true;
+                return true;
+            }
             for (int i = hots.size() - 1; i >= 0; i--) {
                 Hot hot = hots.get(i);
-                if (Ui.inside(event.x(), event.y(), hot.x, hot.y, hot.w, hot.h)) {
+                if (Ui.inside(lmx, lmy, hot.x, hot.y, hot.w, hot.h)) {
                     hot.action.run();
                     return true;
                 }
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        Click scaled = scaleClick(event);
+        return super.mouseClicked(scaled, doubleClick);
+    }
+
+    private Click scaleClick(Click event) {
+        if (Math.abs(UiPrefs.zoomF() - 1f) <= 0.001f || event.button() > 1) return event;
+        return new Click(event.x() / UiPrefs.zoom(), event.y() / UiPrefs.zoom(), new MouseInput(event.button(), event.modifiers()));
+    }
+
+    @Override
+    public boolean mouseDragged(Click event, double dragX, double dragY) {
+        if (draggingAppearance && event.button() == Keys.MOUSE_BUTTON_LEFT) {
+            appearanceClick(UiPrefs.toLogical(event.x()), UiPrefs.toLogical(event.y()));
+            return true;
+        }
+        return super.mouseDragged(scaleClick(event), dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(Click event) {
+        draggingAppearance = false;
+        return super.mouseReleased(scaleClick(event));
     }
 
     @Override

@@ -8,6 +8,10 @@ import baritonegui.flight.Theme;
  */
 public final class Ui {
 
+    /** Standard toggle switch geometry. */
+    public static final int SWITCH_W = 28;
+    public static final int SWITCH_H = 15;
+
     private Ui() {
     }
 
@@ -15,6 +19,10 @@ public final class Ui {
         return value;
     }
 
+    /**
+     * Rounded rectangle drawn row by row so translucent colors never overlap
+     * themselves (overlapping alpha fills produced visible seams / bright bands).
+     */
     public static void rounded(Canvas c, int x, int y, int w, int h, int radius, int color) {
         if (w <= 0 || h <= 0 || (color >>> 24) == 0) return;
         int r = Math.min(radius, Math.min(w, h) / 2);
@@ -22,8 +30,9 @@ public final class Ui {
             c.fill(x, y, x + w, y + h, color);
             return;
         }
-        c.fill(x + r, y, x + w - r, y + h, color);
-        c.fill(x, y + r, x + w, y + h - r, color);
+        if (h > 2 * r) {
+            c.fill(x, y + r, x + w, y + h - r, color);
+        }
         for (int i = 0; i < r; i++) {
             double dy = r - i - 0.5;
             int inset = r - (int) Math.round(Math.sqrt(Math.max(0, (double) r * r - dy * dy)));
@@ -39,18 +48,19 @@ public final class Ui {
             c.gradient(x, y, x + w, y + h, top, bottom);
             return;
         }
-        c.gradient(x + r, y, x + w - r, y + h, top, bottom);
+        int denom = Math.max(1, h - 1);
+        if (h > 2 * r) {
+            int gradTop = Theme.blend(top, bottom, (double) r / denom);
+            int gradBottom = Theme.blend(top, bottom, (double) (h - r - 1) / denom);
+            c.gradient(x, y + r, x + w, y + h - r, gradTop, gradBottom);
+        }
         for (int i = 0; i < r; i++) {
             double dy = r - i - 0.5;
             int inset = r - (int) Math.round(Math.sqrt(Math.max(0, (double) r * r - dy * dy)));
-            int colTop = Theme.blend(top, bottom, (double) i / h);
-            int colBottom = Theme.blend(top, bottom, (double) (h - 1 - i) / h);
+            int colTop = Theme.blend(top, bottom, (double) i / denom);
+            int colBottom = Theme.blend(top, bottom, (double) (h - 1 - i) / denom);
             c.fill(x + inset, y + i, x + w - inset, y + i + 1, colTop);
             c.fill(x + inset, y + h - 1 - i, x + w - inset, y + h - i, colBottom);
-        }
-        for (int i = r; i < h - r; i++) {
-            int col = Theme.blend(top, bottom, (double) i / Math.max(1, h - 1));
-            c.fill(x, y + i, x + w, y + i + 1, col);
         }
     }
 
@@ -62,10 +72,10 @@ public final class Ui {
 
     public static void panel(Canvas c, int x, int y, int w, int h, int radius) {
         shadow(c, x, y, w, h, radius);
-        rounded(c, x, y, w, h, radius, Theme.withAlpha(0xFF8FA3C8, 0.22));
+        rounded(c, x, y, w, h, radius, Theme.withAlpha(Theme.ACCENT, 0.20));
         rounded(c, x + 1, y + 1, w - 2, h - 2, Math.max(1, radius - 1), Theme.PANEL);
         // Subtle top sheen inside the panel.
-        c.fill(x + radius, y + 1, x + w - radius, y + 2, Theme.withAlpha(0xFFFFFFFF, 0.06));
+        if (w > radius * 2 + 2) c.fill(x + radius, y + 1, x + w - radius, y + 2, Theme.withAlpha(Theme.TINT, 0.06));
     }
 
     public static void card(Canvas c, int x, int y, int w, int h, double hover, boolean active, int accent) {
@@ -91,8 +101,8 @@ public final class Ui {
         int fg;
         switch (style) {
             case PRIMARY -> {
-                top = Theme.blend(Theme.ACCENT, Theme.blend(Theme.ACCENT, 0xFFFFFFFF, 0.22), hover);
-                bottom = Theme.blend(Theme.blend(Theme.ACCENT, Theme.ACCENT_2, 0.35), Theme.blend(Theme.ACCENT, 0xFFFFFFFF, 0.12), hover);
+                top = Theme.blend(Theme.ACCENT, Theme.blend(Theme.ACCENT, Theme.TINT, 0.22), hover);
+                bottom = Theme.blend(Theme.blend(Theme.ACCENT, Theme.ACCENT_2, 0.35), Theme.blend(Theme.ACCENT, Theme.TINT, 0.12), hover);
                 fg = Theme.ON_ACCENT;
             }
             case DANGER -> {
@@ -101,7 +111,7 @@ public final class Ui {
                 fg = Theme.DANGER;
             }
             case GHOST -> {
-                top = Theme.blend(0x00000000, Theme.withAlpha(0xFFFFFFFF, 0.08), hover);
+                top = Theme.blend(0x00000000, Theme.withAlpha(Theme.TINT, 0.10), hover);
                 bottom = top;
                 fg = Theme.blend(Theme.TEXT_DIM, Theme.TEXT, hover);
             }
@@ -111,9 +121,9 @@ public final class Ui {
                 fg = Theme.blend(Theme.ACCENT, Theme.ACCENT_HOVER, hover);
             }
             default -> {
-                top = Theme.blend(Theme.CARD_HOVER, Theme.blend(Theme.CARD_HOVER, 0xFFFFFFFF, 0.10), hover);
+                top = Theme.blend(Theme.CARD_HOVER, Theme.blend(Theme.CARD_HOVER, Theme.TINT, 0.10), hover);
                 bottom = top;
-                fg = Theme.blend(Theme.TEXT, 0xFFFFFFFF, hover);
+                fg = Theme.blend(Theme.TEXT, Theme.TEXT_BRIGHT, hover);
             }
         }
         if (!enabled) {
@@ -127,39 +137,46 @@ public final class Ui {
         if (style == Style.PRIMARY) roundedGradient(c, x, y + oy, w, h, radius, colTop, colBottom);
         else rounded(c, x, y + oy, w, h, radius, colTop);
         if (style == Style.SECONDARY || style == Style.SOFT) {
-            rounded(c, x, y + oy, w, h, radius, Theme.withAlpha(0xFFFFFFFF, 0.07 + 0.05 * hover));
+            rounded(c, x, y + oy, w, h, radius, Theme.withAlpha(Theme.TINT, 0.09 + 0.05 * hover));
             rounded(c, x + 1, y + oy + 1, w - 2, h - 2, Math.max(1, radius - 1), top);
         }
         int tw = c.textWidth(label);
+        if (tw > w - 6) label = ellipsize(c, label, w - 6);
+        tw = c.textWidth(label);
         c.text(label, x + (w - tw) / 2, y + oy + (h - 8) / 2, fg);
     }
 
     public static void switchControl(Canvas c, int x, int y, boolean on, double anim, double hover) {
-        int w = 28;
-        int h = 15;
-        int track = Theme.blend(Theme.TRACK, Theme.ACCENT, anim);
+        int w = SWITCH_W;
+        int h = SWITCH_H;
+        double a = Theme.clamp01(anim);
+        int track = Theme.blend(Theme.TRACK, Theme.ACCENT, a);
         track = Theme.blend(track, Theme.ACCENT_HOVER, hover * 0.25);
         rounded(c, x, y, w, h, h / 2, track);
-        int knob = Theme.blend(0xFF9AA4B8, 0xFFFFFFFF, anim);
-        int kx = x + 2 + (int) Math.round((w - h) * anim);
-        rounded(c, kx, y + 2, h - 4, h - 4, (h - 4) / 2, knob);
-        if (anim > 0.05) {
-            rounded(c, kx - 1, y + 1, h - 2, h - 2, (h - 2) / 2, Theme.withAlpha(Theme.ACCENT, 0.25 * anim));
-            rounded(c, kx, y + 2, h - 4, h - 4, (h - 4) / 2, knob);
+        int knob = Theme.blend(Theme.MUTED, 0xFFFFFFFF, a);
+        int kx = x + 2 + (int) Math.round((w - h) * a);
+        if (a > 0.05) {
+            rounded(c, kx - 1, y + 1, h - 2, h - 2, (h - 2) / 2, Theme.withAlpha(Theme.ACCENT, 0.25 * a));
         }
+        rounded(c, kx, y + 2, h - 4, h - 4, (h - 4) / 2, knob);
     }
 
+    /** Total visual width of {@link #toggle}. */
+    public static int toggleWidth(Canvas c, boolean on) {
+        return 34 + c.textWidth(on ? "ON" : "OFF");
+    }
+
+    /** Draws a compact switch + ON/OFF label inside the given row box (vertically centred). */
     public static void toggle(Canvas c, int x, int y, int w, int h, boolean on, double anim, double hover) {
-        switchControl(c, x, y + (h - 15) / 2, on, anim, hover);
+        switchControl(c, x, y + (h - SWITCH_H) / 2, on, anim, hover);
         String label = on ? "ON" : "OFF";
-        c.text(label, x + 34, y + (h - 8) / 2, Theme.blend(Theme.MUTED, on ? Theme.SUCCESS : Theme.MUTED, anim));
+        c.text(label, x + 34, y + (h - 8) / 2, Theme.blend(Theme.MUTED, on ? Theme.SUCCESS : Theme.MUTED, Theme.clamp01(anim)));
     }
 
     public static void chip(Canvas c, int x, int y, String text, int fg, int bg) {
         int w = c.textWidth(text) + 12;
         rounded(c, x, y, w, 14, 7, bg);
         c.text(text, x + 6, y + 3, fg);
-        // caller measures with chipWidth
     }
 
     public static int chipWidth(Canvas c, String text) {
@@ -174,7 +191,7 @@ public final class Ui {
 
     public static void scrollbar(Canvas c, int x, int y, int h, int viewport, int total, int scroll) {
         if (total <= viewport) return;
-        rounded(c, x, y, 3, h, 1, Theme.withAlpha(0xFFFFFFFF, 0.05));
+        rounded(c, x, y, 3, h, 1, Theme.withAlpha(Theme.TINT, 0.06));
         int thumbH = Math.max(24, (int) Math.round((double) h * viewport / total));
         double maxScroll = total - viewport;
         int thumbY = y + (int) Math.round((h - thumbH) * Theme.clamp01(scroll / maxScroll));
@@ -183,6 +200,7 @@ public final class Ui {
 
     public static String ellipsize(Canvas c, String text, int maxWidth) {
         if (text == null) return "";
+        if (maxWidth <= 0) return "";
         if (c.textWidth(text) <= maxWidth) return text;
         String ellipsis = "…";
         int ellW = c.textWidth(ellipsis);
@@ -205,5 +223,34 @@ public final class Ui {
 
     public static boolean inside(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    /**
+     * Horizontal slider: track drawn from {@code x} to {@code x + w}; value is mapped
+     * between {@code min} and {@code max}. Returns the value the pointer would select
+     * (useful for click / drag handling), or NaN when the pointer is outside the
+     * (padded) track area.
+     */
+    public static double sliderValue(int x, int y, int w, double mx, double my, double min, double max) {
+        if (mx < x - 6 || mx > x + w + 6 || my < y - 9 || my > y + 15) return Double.NaN;
+        double t = Theme.clamp01((mx - x) / Math.max(1, w));
+        return min + (max - min) * t;
+    }
+
+    public static void slider(Canvas c, int x, int y, int w, double value, double min, double max, int color) {
+        double t = Theme.clamp01((value - min) / Math.max(1e-9, max - min));
+        rounded(c, x, y + 4, w, 6, 3, Theme.TRACK);
+        int fill = (int) Math.round(w * t);
+        if (fill > 0) rounded(c, x, y + 4, Math.max(6, fill), 6, 3, color);
+        int kx = x + (int) Math.round((w - 8) * t);
+        rounded(c, kx - 1, y + 1, 10, 12, 5, Theme.withAlpha(color, 0.35));
+        rounded(c, kx, y + 2, 8, 10, 4, 0xFFFFFFFF);
+        rounded(c, kx + 1, y + 3, 6, 8, 3, color);
+    }
+
+    public static double snap(double value, double min, double max, double step) {
+        double v = Math.max(min, Math.min(max, value));
+        if (step <= 0) return v;
+        return Math.round(v / step) * step;
     }
 }

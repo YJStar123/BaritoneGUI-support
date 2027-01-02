@@ -33,7 +33,7 @@ public class HotkeyManager {
         boolean shift = BaritoneGuiCompat.keyDown(client, Keys.KEY_LEFT_SHIFT) || BaritoneGuiCompat.keyDown(client, Keys.KEY_RIGHT_SHIFT);
 
         for (Hotkey h : hotkeys) {
-            if (!h.enabled || !h.isAssigned()) {
+            if (!h.enabled || !HotkeyRules.isAssigned(h)) {
                 prevPressed.put(h.id, false);
                 continue;
             }

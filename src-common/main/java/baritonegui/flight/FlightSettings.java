@@ -39,6 +39,12 @@ public final class FlightSettings {
     public int surveyDirection = 0;
     public boolean surveyClockwise = true;
 
+    // Interface appearance (shared by the main panel and the flight panel)
+    public boolean uiDark = true;
+    public double uiOpacity = 1.0;
+    public double uiScale = 1.0;
+    public double uiSize = 1.0;
+
     private Path file;
 
     private FlightSettings() {
@@ -78,6 +84,26 @@ public final class FlightSettings {
         surveyMaxLeg = readInt(p, "surveyMaxLeg", surveyMaxLeg, 64, 2000000);
         surveyDirection = readInt(p, "surveyDirection", surveyDirection, 0, 3);
         surveyClockwise = readBool(p, "surveyClockwise", surveyClockwise);
+        uiDark = readBool(p, "uiDark", uiDark);
+        uiOpacity = readDouble(p, "uiOpacity", uiOpacity, 0.35, 1.0);
+        uiScale = readDouble(p, "uiScale", uiScale, 0.75, 1.40);
+        uiSize = readDouble(p, "uiSize", uiSize, 0.75, 1.30);
+        applyUi();
+    }
+
+    /** Pushes the palette and opacity preferences into {@link Theme}. */
+    public void applyUi() {
+        Theme.apply(uiDark, uiOpacity);
+    }
+
+    /** Restores the default appearance and persists it. */
+    public void resetUi() {
+        uiDark = true;
+        uiOpacity = 1.0;
+        uiScale = 1.0;
+        uiSize = 1.0;
+        applyUi();
+        save();
     }
 
     public void save() {
@@ -104,6 +130,10 @@ public final class FlightSettings {
         p.setProperty("surveyMaxLeg", Integer.toString(surveyMaxLeg));
         p.setProperty("surveyDirection", Integer.toString(surveyDirection));
         p.setProperty("surveyClockwise", Boolean.toString(surveyClockwise));
+        p.setProperty("uiDark", Boolean.toString(uiDark));
+        p.setProperty("uiOpacity", Double.toString(uiOpacity));
+        p.setProperty("uiScale", Double.toString(uiScale));
+        p.setProperty("uiSize", Double.toString(uiSize));
         try {
             if (file.getParent() != null) Files.createDirectories(file.getParent());
             try (Writer w = Files.newBufferedWriter(file)) {
